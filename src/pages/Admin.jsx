@@ -8,6 +8,7 @@ import GoalTracker from '../components/GoalTracker.jsx'
 import MarketingTab from '../components/MarketingTab.jsx'
 import StorageOverview from '../components/StorageTab.jsx'
 import ClientBoard from '../components/ClientBoard.jsx'
+import ManagerTab from '../components/ManagerTab.jsx'
 
 /* ============================================================
    RATE SHEET — edit these numbers when pricing changes.
@@ -92,7 +93,7 @@ export default function Admin() {
   const [recordsLoading, setRecordsLoading] = useState(false)
 
   const [tab, setTab] = useState(() => {
-    try { const h = window.location.hash.slice(1); return ['home', 'clients', 'storage', 'pipeline', 'goal', 'log'].includes(h) ? h : 'home' } catch { return 'home' }
+    try { const h = window.location.hash.slice(1); return ['manager', 'home', 'clients', 'storage', 'pipeline', 'marketing', 'goal', 'log'].includes(h) ? h : 'manager' } catch { return 'manager' }
   })
   const [clientTab, setClientTab] = useState('inventory')
   const [logForm, setLogForm] = useState('inbound')
@@ -287,13 +288,15 @@ export default function Admin() {
   return (
     <AdminShell onRefresh={() => { loadAdmin(); if (viewClientId) loadRecords(viewClientId); setRefreshKey(k => k + 1) }}>
       <TabBar
-        tabs={[['home', 'Home'], ['clients', 'Clients'], ['storage', 'Storage'], ['pipeline', 'Pipeline'], ['marketing', 'Marketing'], ['goal', 'Goal'], ['log', '+ Log entry']]}
+        tabs={[['manager', 'Manager'], ['home', 'Home'], ['clients', 'Clients'], ['storage', 'Storage'], ['pipeline', 'Pipeline'], ['marketing', 'Marketing'], ['goal', 'Goal'], ['log', '+ Log entry']]}
         value={tab}
         onChange={go}
       />
 
       {error && <ErrorCard message={error} />}
       {notice && <div className="pp-card p-3 text-sm" style={{ borderColor: 'var(--ok)', color: 'var(--ok)' }}>{notice}</div>}
+
+      {tab === 'manager' && <ManagerTab key={'mgr' + refreshKey} />}
 
       {tab === 'home' && clients.length > 0 && (
         <AdminOverview key={'home' + refreshKey} view="home" clients={clients} onOpenClient={openClient} onGoPipeline={() => go('pipeline')} />

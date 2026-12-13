@@ -1,0 +1,10 @@
+-- Agent system tables (applied to the live project on Dec 12, 2026 through the Supabase MCP).
+-- Kept here as the record. All are admin-only: row level security on, policy is_admin().
+--   open_items         the ledger: promises, money owed, leads waiting, holds, tasks
+--   agent_runs         one row per agent run, including "nothing found" and failures
+--   agent_state        small per-agent bookmarks
+--   email_log          one row per inbox email the record keeper read (no bodies)
+--   manager_questions  the ask box on the Manager page; the worker answers
+-- fulfilled_orders also gained: billed, addons_fee, label_fee, notes, source, sheet_row
+-- (billed amounts only; Keystone's label cost is never stored there).
+-- Worker code: the private repo keystone-worker.
