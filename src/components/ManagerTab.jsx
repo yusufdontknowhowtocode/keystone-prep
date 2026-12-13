@@ -35,6 +35,11 @@ function agoLabel(ts) {
   return `${Math.round(m / 1440)} d ago`
 }
 
+function localDay(date) {
+  const p = n => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`
+}
+
 function dueLabel(d) {
   if (!d) return null
   const today = new Date(); today.setHours(0, 0, 0, 0)
@@ -91,6 +96,17 @@ export default function ManagerTab() {
   }
 
   const needsYou = useMemo(() => items.filter(i => i.status === 'open' && i.owner === 'yusuf' && i.priority === 1), [items])
+  // "Now" = urgent and undated, due today, or overdue. Later days fold away until they arrive.
+  const groups = useMemo(() => {
+    const today = localDay(new Date())
+    const now = [], byDay = {}
+    for (const i of needsYou) {
+      if (!i.due_date || i.due_date <= today) now.push(i)
+      else (byDay[i.due_date] ||= []).push(i)
+    }
+    now.sort((a, b) => (a.due_date || '9999') < (b.due_date || '9999') ? -1 : 1)
+    return { now, days: Object.entries(byDay).sort(([a], [b]) => (a < b ? -1 : 1)) }
+  }, [needsYou])
   const waiting = useMemo(() => items.filter(i => i.status === 'waiting' || i.owner !== 'yusuf'), [items])
   const rest = useMemo(() => items.filter(i => i.status === 'open' && i.owner === 'yusuf' && i.priority > 1), [items])
 
@@ -103,11 +119,16 @@ export default function ManagerTab() {
 
       <section className="pp-card p-5">
         <SectionTitle right={<span className="text-xs pp-sub">updated {loadedAt ? loadedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</span>}>
-          Needs you · {needsYou.length}
+          Needs you now · {groups.now.length}
         </SectionTitle>
-        {needsYou.length === 0
-          ? <div className="text-sm pp-sub">Nothing urgent is waiting on you.</div>
-          : needsYou.map(i => <ItemRow key={i.id} item={i} onClose={closeItem} />)}
+        {groups.now.length === 0
+          ? <div className="text-sm pp-sub">Nothing is waiting on you right now.</div>
+          : groups.now.map(i => <ItemRow key={i.id} item={i} onClose={closeItem} />)}
+        {groups.days.map(([day, list]) => (
+          <DayFold key={day} day={day} count={list.length}>
+            {list.map(i => <ItemRow key={i.id} item={i} onClose={closeItem} />)}
+          </DayFold>
+        ))}
       </section>
 
       <AskBox questions={questions} onAsked={load} />
@@ -271,6 +292,21 @@ function AskBox({ questions, onAsked }) {
         </div>
       ))}
     </section>
+  )
+}
+
+function DayFold({ day, count, children }) {
+  const [open, setOpen] = useState(false)
+  const due = dueLabel(day)
+  return (
+    <div className="border-t mt-1" style={{ borderColor: 'var(--line)' }}>
+      <button onClick={() => setOpen(o => !o)} className="w-full flex items-center gap-2 text-left py-2.5">
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <span className="text-sm font-medium">{due.text}</span>
+        <span className="text-xs pp-sub">{count} {count === 1 ? 'item' : 'items'}</span>
+      </button>
+      {open && <div className="pl-5">{children}</div>}
+    </div>
   )
 }
 
