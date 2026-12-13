@@ -11,7 +11,7 @@ import { SectionTitle, formatDateTime } from './PortalUI.jsx'
 const AGENTS = {
   heartbeat: { label: 'Heartbeat', every: 30, does: 'Worker and database reachable' },
   order_log_sync: { label: 'Order Log sync', every: 15, does: 'Order Log sheet into fulfilled orders' },
-  record_keeper: { label: 'Record keeper', every: 30, does: 'Inbox into the ledger, reply drafts' },
+  record_keeper: { label: 'Record keeper', every: 10, does: 'Inbox into the ledger, reply drafts; closes items your sent mail finished' },
   sent_check: { label: 'Sent check', every: 15, does: 'Flags a sent email with an unresolved note' },
   manager: { label: 'Manager', every: null, does: 'Answers the ask box' },
 }
@@ -57,6 +57,7 @@ export default function ManagerTab() {
   const [runs, setRuns] = useState([])
   const [emails, setEmails] = useState([])
   const [questions, setQuestions] = useState([])
+  const [agentClosed, setAgentClosed] = useState([])
   const [loading, setLoading] = useState(true)
   const [missing, setMissing] = useState(false)
   const [error, setError] = useState('')
@@ -70,19 +71,20 @@ export default function ManagerTab() {
 
   async function load() {
     const since = new Date(Date.now() - 3 * 86400000).toISOString()
-    const [a, b, c, d] = await Promise.all([
+    const [a, b, c, d, e] = await Promise.all([
       supabase.from('open_items').select('*').in('status', ['open', 'waiting']).order('priority').order('due_date', { nullsFirst: false }),
       supabase.from('agent_runs').select('id,agent,status,summary,started_at,finished_at,items_written').gte('started_at', since).order('started_at', { ascending: false }).limit(400),
       supabase.from('email_log').select('*').neq('category', 'noise').order('received_at', { ascending: false }).limit(20),
       supabase.from('manager_questions').select('*').order('asked_at', { ascending: false }).limit(8),
+      supabase.from('open_items').select('*').eq('closed_by', 'record_keeper').gte('closed_at', since).order('closed_at', { ascending: false }).limit(30),
     ])
-    const err = a.error || b.error || c.error || d.error
+    const err = a.error || b.error || c.error || d.error || e.error
     if (err) {
       if (/(does not exist|schema cache)/i.test(err.message)) setMissing(true)
       else setError(err.message)
     } else {
       setError('')
-      setItems(a.data || []); setRuns(b.data || []); setEmails(c.data || []); setQuestions(d.data || [])
+      setItems(a.data || []); setRuns(b.data || []); setEmails(c.data || []); setQuestions(d.data || []); setAgentClosed(e.data || [])
       setLoadedAt(new Date())
     }
     setLoading(false)
@@ -91,8 +93,15 @@ export default function ManagerTab() {
   async function closeItem(item, status) {
     setItems(list => list.filter(i => i.id !== item.id))
     const now = new Date().toISOString()
-    const { error: err } = await supabase.from('open_items').update({ status, closed_at: now, updated_at: now }).eq('id', item.id)
+    const { error: err } = await supabase.from('open_items').update({ status, closed_at: now, updated_at: now, closed_by: 'yusuf' }).eq('id', item.id)
     if (err) { setError(err.message); load() }
+  }
+
+  async function reopen(item) {
+    setAgentClosed(list => list.filter(i => i.id !== item.id))
+    const { error: err } = await supabase.from('open_items').update({ status: 'open', closed_at: null, closed_by: null, updated_at: new Date().toISOString() }).eq('id', item.id)
+    if (err) setError(err.message)
+    load()
   }
 
   const needsYou = useMemo(() => items.filter(i => i.status === 'open' && i.owner === 'yusuf' && i.priority === 1), [items])
@@ -145,6 +154,19 @@ export default function ManagerTab() {
           : emails.map(e => <EmailRow key={e.id} email={e} />)}
       </section>
 
+      <Fold title={`Closed by the agents, last 3 days · ${agentClosed.length}`}>
+        <div className="text-xs pp-sub mb-1">The record keeper closed these because it saw the email that did them. Reopen one if it got it wrong.</div>
+        {agentClosed.map(i => (
+          <div key={i.id} className="py-2.5 border-t flex items-start gap-2" style={{ borderColor: 'var(--line)' }}>
+            <div className="flex-1 min-w-0">
+              <div className="font-medium">{i.title}</div>
+              <div className="text-xs pp-sub mt-0.5">{i.party ? `${i.party} · ` : ''}closed {agoLabel(i.closed_at)}</div>
+              {i.detail && <div className="text-xs pp-sub mt-1 whitespace-pre-wrap">{i.detail.split('\n').filter(l => l.startsWith('[closed by')).join('\n')}</div>}
+            </div>
+            <button onClick={() => reopen(i)} className="pp-btn-ghost px-2.5 py-1 text-xs">Reopen</button>
+          </div>
+        ))}
+      </Fold>
       <Fold title={`Waiting on someone else · ${waiting.length}`}>
         {waiting.map(i => <ItemRow key={i.id} item={i} onClose={closeItem} />)}
       </Fold>
