@@ -231,7 +231,7 @@ function AskBox({ questions, onAsked }) {
 
   // While a question is waiting, look for the answer every few seconds.
   useEffect(() => {
-    if (pending && !poll.current) poll.current = setInterval(onAsked, 4000)
+    if (pending && !poll.current) poll.current = setInterval(onAsked, 1500)
     if (!pending && poll.current) { clearInterval(poll.current); poll.current = null }
     return () => { if (poll.current) { clearInterval(poll.current); poll.current = null } }
   }, [pending])
@@ -279,7 +279,7 @@ function Answer({ q }) {
   return (
     <div className="mt-3">
       <div className="text-sm font-medium">{q.question}</div>
-      {q.status === 'pending' && <div className="text-sm pp-sub mt-1 flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Reading the records… this takes about 30 seconds.</div>}
+      {q.status === 'pending' && <div className="text-sm pp-sub mt-1 flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Reading the records… usually 10 to 15 seconds.</div>}
       {q.status === 'failed' && <div className="text-sm mt-1" style={{ color: 'var(--bad)' }}>{q.answer || 'The manager could not answer.'}</div>}
       {q.status === 'answered' && <div className="text-sm mt-1 whitespace-pre-wrap">{q.answer}</div>}
     </div>
