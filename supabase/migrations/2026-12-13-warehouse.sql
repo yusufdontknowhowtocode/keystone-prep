@@ -1,11 +1,11 @@
--- Warehouse storage tables. New tables only: no existing table is changed.
+-- Warehouse storage tables. New wh_ tables only: no existing table is changed.
 -- Owner: the keystone-worker job `warehouse` (daily) reads them and writes its
 -- findings to open_items. Admin-only: row level security on, policy is_admin().
 --
 --   wh_locations          every physical spot: rack shelf, floor pallet spot, pallet rack bay, desk
 --   wh_inventory          what sits in a spot: one row per client lot in a location
 --   wh_movements          the history: in, move, out, count, adjust, seed
---   client_storage_terms  per-client storage terms; the job only prices a line when confirmed = true
+--   client_storage_terms already exists (created by hand, 13 clients); this file does not touch it
 --
 -- Positions: a location's capacity and a lot's positions use the same unit
 -- (one standard pallet position or one rack). Halves are allowed.
@@ -38,7 +38,7 @@ create table if not exists wh_inventory (
   positions numeric not null default 1 check (positions >= 0),
   arrived_on date,
   counted_on date,
-  free_until date,                             -- last free day; null = use client_storage_terms.free_days
+  free_until date,                             -- last free day; null = work it out from arrival and the client terms
   status text not null default 'stored'
     check (status in ('stored','hold','gone')),
   note text,
@@ -66,24 +66,10 @@ create table if not exists wh_movements (
 );
 create index if not exists wh_movements_inventory_idx on wh_movements (inventory_id, at);
 
-create table if not exists client_storage_terms (
-  id uuid primary key default gen_random_uuid(),
-  client text not null unique,                 -- name or account code, as Yusuf writes it
-  client_id uuid references clients(id),
-  free_days int not null default 30 check (free_days >= 0),
-  rate numeric check (rate >= 0),              -- dollars per unit per period
-  unit text not null default 'position'
-    check (unit in ('position','pallet','shelf','cubic_ft','unit')),
-  period text not null default 'month' check (period in ('week','month')),
-  confirmed boolean not null default false,    -- false: the job lists the lot but states no amount
-  note text,
-  updated_at timestamptz default now()
-);
 
 alter table wh_locations enable row level security;
 alter table wh_inventory enable row level security;
 alter table wh_movements enable row level security;
-alter table client_storage_terms enable row level security;
 
 drop policy if exists "admin wh_locations all" on wh_locations;
 create policy "admin wh_locations all" on wh_locations for all using (public.is_admin()) with check (public.is_admin());
@@ -91,5 +77,3 @@ drop policy if exists "admin wh_inventory all" on wh_inventory;
 create policy "admin wh_inventory all" on wh_inventory for all using (public.is_admin()) with check (public.is_admin());
 drop policy if exists "admin wh_movements all" on wh_movements;
 create policy "admin wh_movements all" on wh_movements for all using (public.is_admin()) with check (public.is_admin());
-drop policy if exists "admin client_storage_terms all" on client_storage_terms;
-create policy "admin client_storage_terms all" on client_storage_terms for all using (public.is_admin()) with check (public.is_admin());
