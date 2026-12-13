@@ -10,9 +10,8 @@ import { supabase } from '../lib/supabase.js'
    Reads the admin-only tables the worker writes. Nothing here sends or pays. */
 
 const AGENTS = {
-  record_keeper: { label: 'Record keeper', every: 10, does: 'reads email, keeps the ledger, drafts replies' },
+  record_keeper: { label: 'Record keeper', every: 10, does: 'reads email, answers or drafts, tracks every lead, nudges once' },
   sent_check: { label: 'Sent check', every: 15, does: 'catches a sent email with a note left in it' },
-  order_log_sync: { label: 'Order sync', every: 15, does: 'copies the Order Log into the database' },
   manager: { label: 'Manager', every: null, does: 'answers your questions below' },
   heartbeat: { label: 'Heartbeat', every: 30, does: 'checks the worker is alive' },
 }
@@ -124,7 +123,8 @@ export default function ManagerTab() {
 
       <section className="pp-card p-4">
         <Heading>Agents</Heading>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        <AutoSendSwitch />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
           {Object.keys(AGENTS).map(name => <AgentCard key={name} name={name} runs={runs.filter(r => r.agent === name)} />)}
         </div>
       </section>
@@ -152,13 +152,12 @@ function buildLog(runs, emails, recent, questions) {
   for (const r of runs) {
     if (r.status === 'failed') out.push({ key: 'r' + r.id, at: r.started_at, who: agentLabel(r.agent), text: `failed: ${r.summary || 'no detail'}`, bad: true })
   }
-  // The order sync says the same thing every 15 minutes; show its latest run only.
-  const sync = runs.find(r => r.agent === 'order_log_sync' && r.status === 'ok')
-  if (sync) out.push({ key: 'sync', at: sync.started_at, who: agentLabel('order_log_sync'), text: sync.summary })
   for (const e of emails) {
     out.push({
       key: 'e' + e.id, at: e.created_at, who: agentLabel('record_keeper'),
-      text: e.direction === 'out'
+      text: e.event === 'auto_reply' || e.event === 'auto_nudge'
+        ? `emailed ${e.party || e.from_addr} on its own: ${(e.summary || e.subject).replace('Automatic reply sent: ', '')}`
+        : e.direction === 'out'
         ? `saw you email ${e.party || e.from_addr}: ${e.summary || e.subject}`
         : `read email from ${e.party || e.from_addr}: ${e.summary || e.subject}${e.draft_created ? ' Draft saved in Gmail.' : ''}`,
     })
@@ -195,6 +194,41 @@ function ItemRow({ item: i, onClose, showState }) {
         <button onClick={() => onClose(i, 'dropped')} className="pp-btn-ghost p-1" title="Drop"><X size={14} /></button>
       </div>
       {open && i.detail && <div className="text-sm mt-1 mb-1 whitespace-pre-wrap pp-sub">{i.detail}</div>}
+    </div>
+  )
+}
+
+/* The one switch that lets the record keeper send email on its own.
+   Off: every reply is a draft. On: complete replies to small leads and clients go out;
+   high volume, change requests and anything it is unsure of still come to Yusuf. */
+function AutoSendSwitch() {
+  const [conf, setConf] = useState(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    supabase.from('agent_state').select('value').eq('key', 'settings.auto_send').maybeSingle()
+      .then(({ data }) => setConf(data?.value || { on: false, daily_cap: 8 }))
+  }, [])
+  if (!conf) return null
+  async function flip() {
+    const next = { ...conf, on: !conf.on }
+    setBusy(true)
+    const { error } = await supabase.from('agent_state').upsert({ key: 'settings.auto_send', value: next, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+    if (!error) setConf(next)
+    setBusy(false)
+  }
+  return (
+    <div className="flex items-center gap-3 flex-wrap mb-3 p-3 rounded-lg" style={{ border: `1px solid ${conf.on ? 'var(--ok)' : 'var(--line)'}` }}>
+      <div className="flex-1 min-w-0">
+        <div className="text-sm font-medium">Automatic replies are {conf.on ? 'ON' : 'OFF'}</div>
+        <div className="text-xs pp-sub">
+          {conf.on
+            ? `The record keeper answers small leads and clients itself, up to ${conf.daily_cap} emails a day, and sends one follow-up after 4 quiet days. High volume, change requests and anything it is unsure of come to you.`
+            : 'Every reply is saved as a draft in Gmail for you to send.'}
+        </div>
+      </div>
+      <button onClick={flip} disabled={busy} className={conf.on ? 'pp-btn-ghost px-3 py-2 text-sm' : 'pp-btn pp-btn-accent px-3 py-2 text-sm'}>
+        {conf.on ? 'Turn off' : 'Turn on'}
+      </button>
     </div>
   )
 }
