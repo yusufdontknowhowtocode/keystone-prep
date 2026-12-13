@@ -106,6 +106,8 @@ export default function ManagerTab() {
     <div className="space-y-4">
       {error && <div className="text-sm" style={{ color: 'var(--bad)' }}>{error}</div>}
 
+      <AskBox questions={questions} onAsked={load} />
+
       <section className="pp-card p-4">
         <Heading>Needs you now · {now.length}</Heading>
         {now.length === 0 && <div className="text-sm pp-sub">Nothing right now.</div>}
@@ -140,7 +142,6 @@ export default function ManagerTab() {
         ))}
       </section>
 
-      <AskBox questions={questions} onAsked={load} />
     </div>
   )
 }
@@ -157,7 +158,9 @@ function buildLog(runs, emails, recent, questions) {
   for (const e of emails) {
     out.push({
       key: 'e' + e.id, at: e.created_at, who: agentLabel('record_keeper'),
-      text: `read email from ${e.party || e.from_addr}: ${e.summary || e.subject}${e.draft_created ? ' Draft saved in Gmail.' : ''}`,
+      text: e.direction === 'out'
+        ? `saw you email ${e.party || e.from_addr}: ${e.summary || e.subject}`
+        : `read email from ${e.party || e.from_addr}: ${e.summary || e.subject}${e.draft_created ? ' Draft saved in Gmail.' : ''}`,
     })
   }
   for (const i of recent) {
@@ -233,8 +236,8 @@ function AskBox({ questions, onAsked }) {
     return () => { if (poll.current) { clearInterval(poll.current); poll.current = null } }
   }, [pending])
 
-  async function ask() {
-    const question = text.trim()
+  async function ask(preset) {
+    const question = (typeof preset === 'string' ? preset : text).trim()
     if (!question || busy) return
     setBusy(true); setError('')
     const { error: err } = await supabase.from('manager_questions').insert({ question })
@@ -246,14 +249,18 @@ function AskBox({ questions, onAsked }) {
   return (
     <section className="pp-card p-4">
       <Heading>Ask the manager</Heading>
+      <div className="flex flex-wrap gap-2 mb-2">
+        <button onClick={() => ask("what's next for me today?")} disabled={busy || pending} className="pp-btn pp-btn-accent px-3 py-2 text-sm">What's next today?</button>
+        <button onClick={() => ask('what happened overnight?')} disabled={busy || pending} className="pp-btn-ghost px-3 py-2 text-sm">What happened overnight?</button>
+      </div>
       <div className="flex gap-2">
         <input
           className="pp-input py-2 text-sm flex-1" value={text}
-          placeholder="what happened today and what is mine?"
+          placeholder="or ask anything: who owes us money? what is arriving this week?"
           onChange={e => setText(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') ask() }}
         />
-        <button onClick={ask} disabled={busy || pending || !text.trim()} className="pp-btn pp-btn-accent px-3 py-2 text-sm inline-flex items-center gap-1">
+        <button onClick={() => ask()} disabled={busy || pending || !text.trim()} className="pp-btn-ghost px-3 py-2 text-sm inline-flex items-center gap-1">
           {busy || pending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Ask
         </button>
       </div>
