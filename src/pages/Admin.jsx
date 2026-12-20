@@ -158,7 +158,7 @@ export default function Admin() {
     try {
       const [skus, inbound, outbound, invoices] = await Promise.all([
         supabase.from('skus').select('*').eq('client_id', clientId).order('created_at', { ascending: false }),
-        supabase.from('inbound_shipments').select('*').eq('client_id', clientId).order('created_at', { ascending: false }),
+        supabase.from('inbound_shipments').select('id,client_id,ref_code,status,carrier,tracking,received_at,photo_urls,received_units,expected_units,eta').eq('client_id', clientId).order('created_at', { ascending: false }),
         supabase.from('outbound_shipments').select('*').eq('client_id', clientId).order('created_at', { ascending: false }),
         supabase.from('invoices').select('*, invoice_lines(*)').eq('client_id', clientId).order('created_at', { ascending: false }),
       ])

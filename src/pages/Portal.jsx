@@ -57,7 +57,7 @@ async function fetchPortalData(userId) {
 
   const [skus, inbound, outbound, issues, invoices, activity] = await Promise.all([
     supabase.from('skus').select('*').eq('client_id', client.id).order('created_at', { ascending: false }),
-    supabase.from('inbound_shipments').select('*').eq('client_id', client.id).order('created_at', { ascending: false }),
+    supabase.from('inbound_shipments').select('id,ref_code,status,carrier,tracking,received_at,photo_urls,received_units,expected_units,eta').eq('client_id', client.id).order('created_at', { ascending: false }),
     supabase.from('outbound_shipments').select('*').eq('client_id', client.id).order('created_at', { ascending: false }),
     supabase.from('damage_reports').select('*').eq('client_id', client.id).order('created_at', { ascending: false }),
     supabase.from('invoices').select('*, invoice_lines(*)').eq('client_id', client.id).order('created_at', { ascending: false }),
@@ -433,7 +433,6 @@ function Inbound({ inbound }) {
           <div key={s.id} className="pp-card p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-3"><span className="pp-mono font-semibold">{s.ref_code}</span><Stamp tone={label[s.status]?.[1]}>{label[s.status]?.[0] || s.status}</Stamp></div>
-              <div className="text-sm mt-1">{s.source}</div>
               <div className="pp-mono text-xs pp-sub mt-1">{s.carrier || 'Carrier TBD'} · {s.tracking || 'Tracking TBD'}</div>
               {s.received_at && <div className="text-xs mt-1" style={{ color: 'var(--ok)' }}>✓ Checked in {formatDateTime(s.received_at)}</div>}
             </div>
