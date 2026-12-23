@@ -1,4 +1,4 @@
-import {readPhoto} from './label-reader.js'
+import {readPhoto,readCodes,warmScanner,trackingChoices,carrier,checkCandidates} from './label-reader.js'
 import {supabase as db} from './lib/supabase.js'
 import {captureLine} from './receive-barcode.js'
 const $=id=>document.getElementById(id)
@@ -6,9 +6,9 @@ const pending='ks-owner-attempt-v1'
 const video=document.querySelector('video'),canvas=document.createElement('canvas')
 let epoch=0,stream,station,box,busy=false
 function stop(){
- epoch++
+ scanning=false;epoch++
  stream?.getTracks().forEach(t=>t.stop());stream=null
- video.srcObject=null;video.hidden=true;$('bars').hidden=false;$('camera').textContent='Scan barcode'
+ video.srcObject=null;video.hidden=true;$('bars').hidden=false;$('camera').textContent='Scan barcode or QR'
 }
 function view(id){
  stop()
@@ -39,7 +39,7 @@ async function run(fn){
 function scan(){
  if(localStorage.getItem(pending))return uncertain()
  clearPhoto();$('manual').open=false;box=null;$('lines').replaceChildren();$('tracking').value=''
- $('guide').textContent='Center the long barcode or type the tracking number.'
+ $('guide').textContent='On UPS SurePost labels, use the top 1Z barcode.'
  view('scan')
 }
 function uncertain(){
@@ -74,6 +74,7 @@ async function init(){
  $('coverage').textContent=station.parcels+' tracking numbers with shipment details. Scanning alone does not change inventory.'
  $('location').replaceChildren(new Option('Choose…',''),...station.locations.map(x=>new Option(x,x)))
  if(localStorage.getItem(pending)){uncertain();return}
+ warmScanner()
  scan()
 }
 $('auth').onsubmit=e=>{e.preventDefault();run(async()=>{
@@ -83,23 +84,72 @@ $('auth').onsubmit=e=>{e.preventDefault();run(async()=>{
  await init()
 })}
 $('logout').onclick=()=>run(async()=>{stop();await db.auth.signOut({scope:'local'});location.reload()})
+function explainBlock(tracking,r){
+ box=null
+ $('tracking').value=tracking
+ $('manual').open=true
+ $('guide').textContent='Compare the number below with the printed label.'
+ statusText('Check '+carrier(tracking)+' '+tracking+'. '+r.message)
+ $('photoStatus').classList.add('warn')
+ $('photoStatus').scrollIntoView({block:'center'})
+}
 async function lookup(){
  stop()
  if(localStorage.getItem(pending))return uncertain()
  const tracking=$('tracking').value.trim().toUpperCase().replace(/[ -]/g,'')
- $('guide').textContent='Looking up this box…'
- const r=await rpc({op:'lookup',tracking})
- if(r.state!=='review')return result('REVIEW REQUIRED','Set this box aside',tracking+'\n'+r.message,'Scan a different box',scan)
+ const choices=trackingChoices([tracking])
+ if(choices.length)return inspect(choices)
+ // Keep the existing manual lookup for less common carrier formats.
+ return inspect([tracking])
+}
+async function inspect(numbers){
+ if(localStorage.getItem(pending))return uncertain()
+ $('choices').replaceChildren();$('choices').hidden=true
+ if(numbers.length>5){
+  $('manual').open=true
+  return statusText('Too many numbers. Photograph one label or type its tracking number.')
+ }
+ statusText('Checking the shipment list…')
+ const options=await checkCandidates(numbers,tracking=>rpc({op:'lookup',tracking}))
+ if(localStorage.getItem(pending))return uncertain()
+ const first=options[0]
+ if(options.length===1){
+  $('tracking').value=first.tracking
+  if(first.blocked)return explainBlock(first.tracking,first.response)
+  if(first.exact)return openReceipt(first.response)
+ }
+ const blocked=options.find(o=>o.blocked)
+ if(blocked){
+  // Never offer a second number as a shortcut around an existing receipt.
+  return explainBlock(blocked.tracking,blocked.response)
+ }
+ const matches=options.filter(o=>o.exact).length
+ if(matches===1)return openReceipt(first.response)
+ statusText(matches?'Multiple shipments matched. Verify the correct number on the box.':
+  'No shipment match. If there’s a UPS 1Z number above the USPS code, scan that first. Otherwise verify the number below.')
+ $('choices').hidden=false
+ for(const {tracking,response,exact} of options){
+  const b=document.createElement('button')
+  b.textContent=carrier(tracking)+' · '+(exact?'Shipment match · '+response.match.client:'No shipment match')+'\n'+tracking
+  b.className=exact?'matched':''
+  b.onclick=()=>{if(busy)return;stop();$('tracking').value=tracking;openReceipt(response)}
+  $('choices').append(b)
+ }
+ $('photoStatus').scrollIntoView({block:'center'})
+}
+function openReceipt(r){
+ if(localStorage.getItem(pending))return uncertain()
  box=r
  const m=r.match
  if(suggestion&&m.client&&suggestion.code!==m.client){
   return result('REVIEW REQUIRED','Conflicting client details','The label and shipment record disagree. Set this box aside.','Next box',scan)
  }
  $('receipt').reset()
+ $('message').textContent=''
  $('client').replaceChildren(new Option('Choose from the label…',''),...station.clients.filter(c=>!m.client||c.code===m.client).map(c=>new Option(c.code+' · '+c.name,c.code)))
  $('client').value=m.client||suggestion?.code||''
  $('heading').textContent=m.client||'Check the packing slip'
- $('number').textContent=r.tracking
+ $('number').textContent=carrier(r.tracking)+' · '+r.tracking
   $('source').textContent=(suggestion?'Label '+suggestion.basis+' suggests '+suggestion.code+'. Verify the address. ':'')+(m.lines.length?m.origin:(m.client?m.origin:'No shipment details. Check the label before saving on hold.'))
  $('order').value=m.order;$('order').readOnly=!!m.order
  $('arrival').value=$('arrival').max=station.today
@@ -118,6 +168,7 @@ function addLine(l){
   a.querySelector('strong').textContent=l.sku
   a.querySelector('p').textContent=(l.fnsku?l.fnsku+' · ':'')+'Expected '+l.expected
   a.dataset.expected=l.expected
+  a.querySelector('.count').value=l.expected
  }else{
   const remove=document.createElement('button');remove.type='button';remove.textContent='Remove product'
   remove.onclick=()=>{a.remove();totals()};a.append(remove)
@@ -138,7 +189,7 @@ function totals(){
  const lines=read(),n=lines.reduce((s,l)=>s+Number(l.units),0),d=lines.reduce((s,l)=>s+Number(l.damaged),0)
  const hold=d>0||$('damage').checked||!$('order').value.trim()||lines.some((l,i)=>l.units!==$('lines').children[i].dataset.expected)
  $('note').required=d>0||$('damage').checked
- $('total').textContent=n+' counted · '+d+' damaged'+(lines.some(l=>l.units==='')?' · Finish all counts':hold?' · Will save on hold':' · Counts match')
+ $('total').textContent=n+' entered · '+d+' damaged'+(lines.some(l=>l.units==='')?' · Finish all counts':hold?' · Will save on hold':' · Counts match')
  $('total').classList.toggle('warn',hold)
  $('verified').checked=false
 }
@@ -166,33 +217,57 @@ $('receipt').onsubmit=e=>{
   }catch{uncertain()}finally{$('save').textContent='Confirm and save'}
  })
 }
+let scanning=false
 $('camera').onclick=async()=>{
- if(stream){stop();return}
+ if(scanning){stop();$('guide').textContent='Camera stopped.';return}
+ if(busy)return
+ clearPhoto()
+ $('manual').open=true
+ $('tracking').value=''
+ $('guide').textContent='Fit the tracking barcode or QR code inside the frame. On SurePost, include the top 1Z code.'
  const id=++epoch
+ scanning=true
+ $('camera').textContent='Stop camera'
  try{
-  const opened=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}})
+  const opened=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1440}}})
   if(id!==epoch){opened.getTracks().forEach(t=>t.stop());return}
-  stream=opened;video.srcObject=stream;video.hidden=false;$('bars').hidden=true;$('camera').textContent='Stop camera'
+  stream=opened;video.srcObject=stream;video.hidden=false;$('bars').hidden=true
   await video.play()
-  let previous='',start=Date.now()
-  function frame(){
+  if(id!==epoch)return
+  $('lens').scrollIntoView({block:'center'})
+  const recent=[],start=Date.now()
+  let phase=0
+  async function frame(){
    if(epoch!==id)return
    try{
-    if(Date.now()-start>30000){stop();$('guide').textContent='Try brighter light or type the number.';return}
-    const codes=captureLine(video,canvas),s=codes.length===1?codes[0]:''
-    if(s&&s===previous){stop();$('tracking').value=s;run(lookup);return}
-    previous=s
-    $('guide').textContent=codes.length>1?'Center just one barcode.':'Hold the tracking barcode across the gold line.'
-    setTimeout(frame,145)
-   }catch{stop();$('guide').textContent='Type the printed tracking number.'}
+    const elapsed=Date.now()-start
+    if(elapsed>30000){stop();$('guide').textContent='No read. Use Scan whole label or enter the printed number.';return}
+    const linear=video.videoWidth?captureLine(video,canvas,phase++):[]
+    const multi=video.videoWidth?await readCodes(canvas):[]
+    if(epoch!==id)return
+    const codes=trackingChoices([...linear,...multi])
+    recent.push(codes)
+    if(recent.length>5)recent.shift()
+    const confirmed=[...new Set(recent.flat())].filter(n=>recent.filter(row=>row.includes(n)).length>=2)
+    if(confirmed.length){
+     stop()
+     $('guide').textContent='Barcode read. Verify the tracking number.'
+     run(()=>inspect(confirmed))
+     return
+    }
+    if(elapsed>3500)$('guide').textContent='Move closer until the bars fill the width. Leave both ends visible, or tap Scan whole label.'
+    setTimeout(frame,130)
+   }catch{if(epoch!==id)return;stop();$('guide').textContent='Try Scan whole label or type the printed number.'}
   }
   frame()
- }catch{if(id===epoch){stop();$('guide').textContent='Open in Safari and allow camera access, or type the number.'}}
+ }catch{if(id===epoch){stop();$('guide').textContent='Allow camera access in Safari, choose a photo or type the number.'}}
 }
+$('tracking').onfocus=stop
+$('manual').ontoggle=()=>{if(!$('manual').open)stop()}
 window.addEventListener('pagehide',stop)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
 let suggestion=null
-const statusText=text=>$('photoStatus').textContent=text
+const statusText=text=>{$('photoStatus').classList.remove('warn');$('photoStatus').textContent=text}
 function clearPhoto(){
  suggestion=null;$('choices').replaceChildren();$('choices').hidden=true
  statusText('Photos stay on this device. Check the result before saving.')
@@ -215,24 +290,13 @@ async function processPhoto(photo,sample=false){
   }
   if(printed.length>1)return statusText('Conflicting clients on this label. Set it aside and verify the address before receiving.')
   suggestion=printed.length?{code:printed[0],basis}:null
-  if(numbers.length===1){
-   $('tracking').value=numbers[0]
-   await lookup()
-   return
-  }
   const prefix=suggestion?'Possible client '+suggestion.code+'. ':''
   if(!numbers.length){
    $('manual').open=true
    statusText(prefix+'Scan just the barcode on this same label or type its tracking number below.')
    return
   }
-  statusText(prefix+'Multiple numbers found. Tap the tracking number printed on the shipping label.')
-  $('choices').hidden=false
-  for(const n of numbers){
-   const b=document.createElement('button')
-   b.textContent=n;b.onclick=()=>{$('tracking').value=n;run(lookup)}
-   $('choices').append(b)
-  }
+  await inspect(numbers)
  })
 }
 for(const [button,input] of [['full','photo'],['choose','library']]){
@@ -259,7 +323,13 @@ function switchMode(){
  if(!packages){
   if(box.match.lines.length)box.match.lines.forEach(addLine);else addLine()
  }
- $('heading').textContent=$('client').value||'Verify the client'
+ const account=station.clients.find(c=>c.code===$('client').value)
+ $('heading').textContent=account?.name||'Verify the client'
+ const expected=box.match.lines.reduce((sum,l)=>sum+Number(l.expected),0)
+ $('summary').textContent=packages?'Count sealed packages only.':expected?
+  expected+' unit'+(expected===1?'':'s')+' expected · '+box.match.lines.map(l=>l.sku+' × '+l.expected).join(' · '):
+  'No expected quantities. Check the packing slip.'
+ $('summary').hidden=false
  $('cartons').value=$('bags').value='0'
  totals()
 }

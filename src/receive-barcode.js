@@ -23,7 +23,8 @@ function unpack(nums){
  if(seq.reduce((n,v,i)=>n+v*(i+1),start)%103!==check)return
  for(let i=0;i<seq.length;i++){
   const n=seq[i]
-  if(n===102&&i===0)continue
+  // GS1 labels can have a field separator after the destination ZIP.
+  if(n===102&&(i===0||/^420(?:\d{5}|\d{9})$/.test(label)))continue
   if(mode===2&&n<100)label+=String(n).padStart(2,'0')
   else if(n===99)mode=2
   else if(n===100&&mode!==1)mode=1
@@ -33,14 +34,21 @@ function unpack(nums){
  }
  if(/^[0-9A-Za-z -]{10,48}$/.test(label))return label
 }
-export function decodeLine(luma){
- let min=255,max=0
- for(const x of luma){min=Math.min(min,x);max=Math.max(max,x)}
- if(max-min<65)return []
- const cut=(max+min)*.5,bars=[0]
- for(const v of luma){if((v<cut)!==(bars.length%2===0))bars.push(0);bars[bars.length-1]++}
+// Locate the actual edge between adjacent pixels. Hard rounding can turn a
+// narrow bar into a wide one when an entire label fits into a phone frame.
+function decodeAt(luma,cut,hits){
+ const bars=[0]
+ let edge=0
+ for(let i=0;i<luma.length;i++){
+  const v=luma[i]
+  if((v<cut)===(bars.length%2===0))continue
+  const x=i?i-1+(cut-luma[i-1])/(v-luma[i-1]):0
+  bars[bars.length-1]=x-edge
+  edge=x
+  bars.push(0)
+ }
+ bars[bars.length-1]=luma.length-edge
  if(bars.length%2===0)bars.push(0)
- const hits=new Set()
  for(let dir=0;dir<2;dir++,bars.reverse()){
   for(let i=1;i+24<bars.length;i+=2){
    if(bars[i-1]<6)continue
@@ -59,20 +67,46 @@ export function decodeLine(luma){
    }
   }
  }
+}
+export function decodeLine(luma){
+ let min=255,max=0
+ for(const x of luma){min=Math.min(min,x);max=Math.max(max,x)}
+ if(max-min<38)return []
+ const hits=new Set()
+ for(const fraction of [.5,.38,.62]){
+  decodeAt(luma,min+(max-min)*fraction,hits)
+  if(hits.size)break
+ }
  return [...hits]
 }
-export function captureLine(video,canvas){
- const w=video.videoWidth,h=video.videoHeight
- if(!w||!h)return []
- const width=Math.min(w,1920)
- if(canvas.width!==width){canvas.width=width;canvas.height=7}
- const ctx=canvas.getContext('2d',{willReadFrequently:true})
- ctx.drawImage(video,0,Math.round(h/2-w*.064),w,Math.round(w*.128),0,0,width,7)
- const pixels=ctx.getImageData(0,0,width,7).data
+
+// Sample independent rows instead of scaling a whole strip into seven pixels.
+// Try shallow diagonals too so a slightly tilted long code fits on one line.
+export function readRows(ctx,width,height,photo=false,phase=0){
+ const data=ctx.getImageData(0,0,width,height).data
  const line=new Uint8Array(width),found=new Set()
- for(let j=0;j<7;j++){
-  for(let i=0;i<width;i++)line[i]=pixels[(j*width+i)*4+1]
-  for(const n of decodeLine(line))found.add(n)
+ const slopes=photo?[0,.075,-.075,.15,-.15]:[0,[.075,-.075,.15,-.15][phase%4]]
+ for(const slope of slopes){
+  const count=photo?(slope?65:135):17
+  const rise=width*slope
+  for(let j=0;j<count;j++){
+   const y=(j+.5)*height/count
+   for(let i=0;i<width;i++){
+    const row=Math.floor(y+rise*(i/width-.5))
+    line[i]=row<0||row>=height?255:data[(row*width+i)*4+1]
+   }
+   for(const n of decodeLine(line))found.add(n)
+  }
  }
  return [...found]
+}
+export function captureLine(video,canvas,phase=0){
+ const w=video.videoWidth,h=video.videoHeight
+ if(!w||!h)return []
+ const width=Math.min(w,2560),crop=Math.min(h,Math.round(w/1.65))
+ const height=Math.round(crop*width/w)
+ if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
+ const ctx=canvas.getContext('2d',{willReadFrequently:true})
+ ctx.drawImage(video,0,Math.round((h-crop)/2),w,crop,0,0,width,height)
+ return readRows(ctx,width,height,false,phase)
 }

@@ -9,5 +9,15 @@ select{appearance:auto}button{font-weight:700;cursor:pointer;margin:12px 0}butto
 #photoStatus{overflow-wrap:anywhere;line-height:1.5;color:#355563;font-size:15px;margin:4px 0 16px}
 #manual{border-top:1px solid #ccd9db;border-bottom:1px solid #ccd9db;padding:16px 0}
 #manual summary{cursor:pointer;font-weight:650;color:#10695c}
-#manual[open] summary{margin-bottom:16px}#full{min-height:62px;font-size:19px}
+#manual[open] summary{margin-bottom:16px}#camera{min-height:60px;font-size:19px}
 #choices button{overflow-wrap:anywhere}
+#lens video{inset:0;display:block}
+#lens:has(video[hidden]){display:none}
+#choices button{white-space:pre-line;line-height:1.6;font-variant-numeric:tabular-nums}
+#choices .matched{background:#e0f5ed;border:2px solid #10695c;color:#09594c}
+#photoStatus.warn{color:#743a08}
+#sample{background:transparent;color:#405a68;margin:0;border:0}
+#summary{display:block;font-size:19px;margin-bottom:9px;color:#09594c}
+#number{font-size:16px}
+#lens{aspect-ratio:1.65}
+#manual[open]:has(video:not([hidden])) summary{display:none}
