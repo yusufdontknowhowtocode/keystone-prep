@@ -204,6 +204,7 @@ export default function Portal() {
           <p className="text-sm pp-sub mt-2">Choose a password so you can sign in to your portal any time.</p>
           <ChangePassword
             title="New password"
+            adminId={!VIEW_AS && data.client?.is_admin ? session?.user?.id : null}
             onDone={() => {
               setNeedsPassword(false)
               window.history.replaceState(null, '', window.location.pathname)
@@ -556,12 +557,42 @@ function Prefs({ client, updatePrefs, mode }) {
         <Toggle k="emailDigest" label="Daily email digest" desc="One summary email instead of per-event alerts" />
       </div>
       <div className="pp-card p-4 mt-4"><div className="text-xs font-semibold uppercase tracking-wider pp-sub">Account</div><div className="pp-mono text-sm mt-2">{client.name} · {client.account_code}</div><div className="text-sm pp-sub mt-1">Pilot account</div></div>
-      {mode !== 'demo' && <ChangePassword />}
+      {mode !== 'demo' && <ChangePassword adminId={!VIEW_AS && client.is_admin ? client.user_id : null} />}
     </div>
   )
 }
 
-function ChangePassword({ title = 'Change password', onDone } = {}) {
+// An email recovery link establishes a first-factor session. Keep the
+// password change in this tab and upgrade that same session with TOTP.
+async function verifyAdminReset(auth, userId, code) {
+  const { data, error } = await auth.getUser()
+  if (error || !userId || data?.user?.id !== userId) return 'Your session changed. Open a fresh reset link.'
+  const level = await auth.mfa.getAuthenticatorAssuranceLevel()
+  if (level.error || !level.data) return 'Could not check your login. Try again.'
+  if (level.data.currentLevel === 'aal2') return null
+  const factor = data.user.factors?.find(f => f.status === 'verified' && f.factor_type === 'totp')
+  if (!factor) return 'Verify your authenticator in Keystone Receiving first.'
+  if (!/^[0-9]{6}$/.test(code)) return 'Enter the six-digit Keystone Receiving code from your authenticator.'
+  const challenge = await auth.mfa.challengeAndVerify({ factorId: factor.id, code })
+  if (challenge.error) return 'Code not accepted. Try the next code from your authenticator.'
+  const upgraded = await auth.mfa.getAuthenticatorAssuranceLevel()
+  if (upgraded.error || upgraded.data?.currentLevel !== 'aal2') return 'Verification did not finish. Sign in and try again.'
+  return null
+}
+
+function ChangePassword({ title = 'Change password', onDone, adminId } = {}) {
+  const [code, setCode] = useState('')
+  const [needsCode, setNeedsCode] = useState(Boolean(adminId))
+  useEffect(() => {
+    let active = true
+    setNeedsCode(Boolean(adminId))
+    if (adminId) {
+      supabase.auth.mfa.getAuthenticatorAssuranceLevel().then(({ data, error }) => {
+        if (active && !error && data?.currentLevel === 'aal2') setNeedsCode(false)
+      }).catch(() => {})
+    }
+    return () => { active = false }
+  }, [adminId])
   const [pw, setPw] = useState('')
   const [pw2, setPw2] = useState('')
   const [msg, setMsg] = useState(null)
@@ -570,14 +601,37 @@ function ChangePassword({ title = 'Change password', onDone } = {}) {
   async function submit(e) {
     e.preventDefault()
     setMsg(null)
+    if (busy) return
+    if (adminId && (pw.length < 12 || !/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/.test(pw))) {
+      return setMsg({ ok: false, text: 'Use at least 12 characters including a symbol like ! or @.' })
+    }
     if (pw.length < 8) return setMsg({ ok: false, text: 'Must be at least 8 characters.' })
     if (pw !== pw2) return setMsg({ ok: false, text: "Passwords don't match." })
 
     setBusy(true)
-    const { error } = await supabase.auth.updateUser({ password: pw })
-    setBusy(false)
-
-    if (error) return setMsg({ ok: false, text: error.message })
+    try {
+      if (adminId) {
+        const issue = await verifyAdminReset(supabase.auth, adminId, code.trim())
+        setCode('')
+        if (issue) {
+          setNeedsCode(true)
+          return setMsg({ ok: false, text: issue })
+        }
+        setNeedsCode(false)
+      }
+      const { error } = await supabase.auth.updateUser({ password: pw })
+      if (error) {
+        if (adminId && /aal2/i.test(error.message)) {
+          setNeedsCode(true)
+          return setMsg({ ok: false, text: 'Enter a fresh authenticator code and try again.' })
+        }
+        return setMsg({ ok: false, text: error.message })
+      }
+    } catch {
+      return setMsg({ ok: false, text: 'Could not confirm the change. Check your connection and try again.' })
+    } finally {
+      setBusy(false)
+    }
     setPw(''); setPw2('')
     setMsg({ ok: true, text: 'Password updated.' })
     if (onDone) onDone()
@@ -586,10 +640,16 @@ function ChangePassword({ title = 'Change password', onDone } = {}) {
   return (
     <div className="pp-card p-4 mt-4">
       <div className="text-xs font-semibold uppercase tracking-wider pp-sub">{title}</div>
-      <p className="text-sm pp-sub mt-2">Update the password you use to sign in to this portal.</p>
+      <p className="text-sm pp-sub mt-2">{adminId ? 'Use at least 12 characters, including a symbol like ! or @.' : 'Update the password you use to sign in to this portal.'}</p>
       <form onSubmit={submit} className="space-y-3 mt-4 max-w-sm">
         <input className="pp-input" type="password" placeholder="New password" autoComplete="new-password" value={pw} onChange={e => setPw(e.target.value)} />
         <input className="pp-input" type="password" placeholder="Confirm new password" autoComplete="new-password" value={pw2} onChange={e => setPw2(e.target.value)} />
+        {adminId && needsCode && (
+          <label className="block text-sm font-semibold">
+            Keystone Receiving authenticator code
+            <input className="pp-input mt-2" type="text" inputMode="numeric" autoComplete="one-time-code" placeholder="6-digit code" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/[^0-9]/g, ''))} />
+          </label>
+        )}
         <button className="pp-btn pp-btn-accent px-4 py-2 text-sm" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button>
       </form>
       {msg && <div className="text-sm mt-3" style={{ color: msg.ok ? 'var(--ok)' : 'var(--bad)' }}>{msg.text}</div>}
