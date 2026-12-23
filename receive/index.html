@@ -11,21 +11,34 @@
 <label>Password<input type="password" autocomplete="current-password" id="password" required></label>
 <button class="primary">Sign in</button></form></section>
 <section id="scan" hidden><small>01 &nbsp; / &nbsp; NEW ARRIVAL</small><h1>Scan a box</h1>
-<p>Use the shipping label on one new box. Skip old cartons and product barcodes.</p>
+<p>Photograph one upright shipping label. Include the full address, client code and barcode.</p>
+<input id="photo" type="file" accept="image/*" capture="environment" hidden>
+<input id="library" type="file" accept="image/*" hidden>
+<button class="primary" id="full">Scan whole label</button>
+<div class="actions"><button id="choose">Choose photo</button><button id="sample">Test reader</button></div>
+<div id="photoStatus" role="status">Photos stay on this device. Check the result before saving.</div>
+<div id="choices" hidden></div>
+<details id="manual"><summary>Barcode only or type tracking</summary>
 <div id="lens"><video playsinline muted hidden></video><div id="bars"></div></div>
-<button id="camera" class="primary">Use camera</button>
+<button id="camera" class="primary">Scan barcode</button>
 <p id="guide" aria-live="polite">Center the long barcode or type the tracking number.</p>
 <form id="lookup"><label>Tracking number<input autocomplete="off" autocapitalize="characters" spellcheck="false" id="tracking" required placeholder="TBA, UPS, USPS or FedEx"></label>
 <button>Look up box</button></form>
-<p id="coverage"></p></section>
+</details><p id="coverage"></p></section>
 <section id="review" hidden><small>02 &nbsp; / &nbsp; CHECK CONTENTS</small><h1 id="heading"></h1>
 <div class="panel"><strong id="number"></strong><p id="source"></p></div>
 <form id="receipt">
 <label>Client<select id="client" required></select></label>
 <label>Removal order<input id="order" maxlength="80" placeholder="From the slip, if shown"></label>
 <div class="pair"><label>Arrived<input id="arrival" type="date" required></label><label>Location<select id="location" required></select></label></div>
-<h2>Count each product</h2><p>Include damaged units in the actual count. Enter 0 for missing items.</p>
-<div id="lines"></div><button type="button" id="add">+ Add another product</button>
+<div id="packages" hidden>
+<h2>Keep original packages sealed</h2>
+<p class="warn">Open only a consolidated shipping box. Count the original cartons and poly bags inside. Do not count individual units.</p>
+<p>Keep a delivery photo separately. Note the pallet and any unpacking time below.</p>
+<div class="pair"><label>Cartons<input id="cartons" type="number" min="0" max="9999" value="0" required inputmode="numeric"></label>
+<label>Poly bags<input id="bags" type="number" min="0" max="9999" value="0" required inputmode="numeric"></label></div></div>
+<div id="products"><h2>Count each product</h2><p>Include damaged units in the actual count. Enter 0 for missing items.</p>
+<div id="lines"></div><button type="button" id="add">+ Add another product</button></div>
 <label class="check"><input type="checkbox" id="damage"> Packaging is damaged</label>
 <label>Notes <span>Required for damage</span><textarea id="note" maxlength="300" rows="2" placeholder="Damage, photo reference or discrepancy"></textarea></label>
 <div class="panel" id="total" aria-live="polite"></div>

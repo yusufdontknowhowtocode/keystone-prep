@@ -1,3 +1,4 @@
+import {readPhoto} from './label-reader.js'
 import {supabase as db} from './lib/supabase.js'
 import {captureLine} from './receive-barcode.js'
 const $=id=>document.getElementById(id)
@@ -7,7 +8,7 @@ let epoch=0,stream,station,box,busy=false
 function stop(){
  epoch++
  stream?.getTracks().forEach(t=>t.stop());stream=null
- video.srcObject=null;video.hidden=true;$('bars').hidden=false;$('camera').textContent='Use camera'
+ video.srcObject=null;video.hidden=true;$('bars').hidden=false;$('camera').textContent='Scan barcode'
 }
 function view(id){
  stop()
@@ -37,7 +38,7 @@ async function run(fn){
 }
 function scan(){
  if(localStorage.getItem(pending))return uncertain()
- box=null;$('lines').replaceChildren();$('tracking').value=''
+ clearPhoto();$('manual').open=false;box=null;$('lines').replaceChildren();$('tracking').value=''
  $('guide').textContent='Center the long barcode or type the tracking number.'
  view('scan')
 }
@@ -61,7 +62,7 @@ async function recover(){
 function saved(r,id){
  if(localStorage.getItem(pending)===id)localStorage.removeItem(pending)
  result('INVENTORY SAVED',r.held?'Saved on hold':'Box received',
-  r.client+' · '+r.tracking+'\n'+r.units+' units at '+r.location+' · '+r.damaged+' damaged'+
+  r.client+' · '+r.tracking+'\n'+(r.cartons!=null?r.cartons+' cartons · '+r.bags+' poly bags at '+r.location+' · units unknown':r.units+' units at '+r.location+' · '+r.damaged+' damaged')+
   (r.held?'\nKeep this parcel separate for review.':''),'Scan next box',scan)
 }
 async function init(){
@@ -91,17 +92,19 @@ async function lookup(){
  if(r.state!=='review')return result('REVIEW REQUIRED','Set this box aside',tracking+'\n'+r.message,'Scan a different box',scan)
  box=r
  const m=r.match
+ if(suggestion&&m.client&&suggestion.code!==m.client){
+  return result('REVIEW REQUIRED','Conflicting client details','The label and shipment record disagree. Set this box aside.','Next box',scan)
+ }
  $('receipt').reset()
  $('client').replaceChildren(new Option('Choose from the label…',''),...station.clients.filter(c=>!m.client||c.code===m.client).map(c=>new Option(c.code+' · '+c.name,c.code)))
- $('client').value=m.client
+ $('client').value=m.client||suggestion?.code||''
  $('heading').textContent=m.client||'Check the packing slip'
  $('number').textContent=r.tracking
- $('source').textContent=m.origin+(m.lines.length?'':' · No expected quantities. Saves on hold.')
+  $('source').textContent=(suggestion?'Label '+suggestion.basis+' suggests '+suggestion.code+'. Verify the address. ':'')+(m.lines.length?m.origin:(m.client?m.origin:'No shipment details. Check the label before saving on hold.'))
  $('order').value=m.order;$('order').readOnly=!!m.order
  $('arrival').value=$('arrival').max=station.today
- $('lines').replaceChildren()
- if(m.lines.length)m.lines.forEach(addLine);else addLine()
- view('review');totals()
+ switchMode()
+ view('review')
 }
 $('lookup').onsubmit=e=>{e.preventDefault();run(lookup)}
 $('cancel').onclick=scan
@@ -125,6 +128,13 @@ function read(){
  return [...$('lines').children].map(a=>({sku:a.querySelector('.sku').value.trim(),units:a.querySelector('.count').value,damaged:a.querySelector('.broken').value}))
 }
 function totals(){
+ if(sealed()){
+  $('verified').checked=false
+  $('note').required=$('damage').checked
+  $('total').textContent=(Number($('cartons').value)+Number($('bags').value))+' sealed packages · Units unknown · Saves on hold'
+  $('total').classList.add('warn')
+  return
+ }
  const lines=read(),n=lines.reduce((s,l)=>s+Number(l.units),0),d=lines.reduce((s,l)=>s+Number(l.damaged),0)
  const hold=d>0||$('damage').checked||!$('order').value.trim()||lines.some((l,i)=>l.units!==$('lines').children[i].dataset.expected)
  $('note').required=d>0||$('damage').checked
@@ -136,8 +146,11 @@ $('receipt').oninput=e=>{if(e.target!==$('verified'))totals()}
 $('receipt').onsubmit=e=>{
  e.preventDefault()
  if(busy||!box)return
- const lines=read()
- if(!lines.length||!lines.some(l=>+l.units>0)||lines.some(l=>!l.sku||+l.damaged>+l.units)||new Set(lines.map(l=>l.sku.toUpperCase())).size!==lines.length||($('note').required&&!$('note').value.trim()))return message('Check product names, counts and damage notes. Use one line per SKU. Set empty boxes aside.')
+ const lines=sealed()?[{cartons:$('cartons').value,bags:$('bags').value}]:read()
+ if(sealed()){
+  if(+lines[0].cartons + +lines[0].bags<1)return message('Enter the original package count.')
+  if($('damage').checked&&!$('note').value.trim())return message('Describe the visible damage.')
+ }else if(!lines.length||!lines.some(l=>+l.units>0)||lines.some(l=>!l.sku||+l.damaged>+l.units)||new Set(lines.map(l=>l.sku.toUpperCase())).size!==lines.length||($('note').required&&!$('note').value.trim()))return message('Check product names, counts and damage notes. Use one line per SKU. Set empty boxes aside.')
  const p={op:'confirm',id:crypto.randomUUID(),tracking:box.tracking,version:box.version,lines,verified:$('verified').checked,client:$('client').value,order:$('order').value.trim(),arrival:$('arrival').value,location:$('location').value,boxDamage:$('damage').checked,note:$('note').value.trim()}
  run(async()=>{
   if(localStorage.getItem(pending))return uncertain()
@@ -178,4 +191,79 @@ $('camera').onclick=async()=>{
 }
 window.addEventListener('pagehide',stop)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
+let suggestion=null
+const statusText=text=>$('photoStatus').textContent=text
+function clearPhoto(){
+ suggestion=null;$('choices').replaceChildren();$('choices').hidden=true
+ statusText('Photos stay on this device. Check the result before saving.')
+}
+async function processPhoto(photo,sample=false){
+ if(!photo||busy)return
+ stop();clearPhoto();$('tracking').value='';$('manual').open=false;$('message').textContent=''
+ await run(async()=>{
+  statusText('Checking label…')
+  let scan
+  try{scan=await readPhoto(photo,station.clients,statusText)}
+  catch{
+   $('manual').open=true
+   return statusText('Could not read this image. Try a clearer upright photo, scan the barcode or type the printed tracking number.')
+  }
+  const {printed,numbers,basis}=scan
+  if(sample){
+   const matched=printed.length===1&&printed[0]===station.clients.find(c=>c.sealed)?.code&&numbers.includes('TBA123456789012')
+   return statusText(matched?'Test passed. Read '+printed[0]+' and TBA123456789012. No receipt created.':'Test label read partially. Try again or use the barcode option.')
+  }
+  if(printed.length>1)return statusText('Conflicting clients on this label. Set it aside and verify the address before receiving.')
+  suggestion=printed.length?{code:printed[0],basis}:null
+  if(numbers.length===1){
+   $('tracking').value=numbers[0]
+   await lookup()
+   return
+  }
+  const prefix=suggestion?'Possible client '+suggestion.code+'. ':''
+  if(!numbers.length){
+   $('manual').open=true
+   statusText(prefix+'Scan just the barcode on this same label or type its tracking number below.')
+   return
+  }
+  statusText(prefix+'Multiple numbers found. Tap the tracking number printed on the shipping label.')
+  $('choices').hidden=false
+  for(const n of numbers){
+   const b=document.createElement('button')
+   b.textContent=n;b.onclick=()=>{$('tracking').value=n;run(lookup)}
+   $('choices').append(b)
+  }
+ })
+}
+for(const [button,input] of [['full','photo'],['choose','library']]){
+ $(button).onclick=()=>{stop();clearPhoto();$(input).value='';$(input).click()}
+ $(input).onchange=()=>{const file=$(input).files[0];$(input).value='';processPhoto(file)}
+}
+$('sample').onclick=()=>{
+ const canvas=document.createElement('canvas')
+ canvas.width=1160;canvas.height=780
+ const ctx=canvas.getContext('2d')
+ ctx.fillStyle='white';ctx.fillRect(0,0,1160,780);ctx.fillStyle='black'
+ ctx.font='bold 60px Arial'
+ const client=station.clients.find(c=>c.sealed)
+ if(!client)return statusText('Reload the page to update the client list.')
+ ;['SHIP TO',client.code,'805 W FIFTH ST SUITE 10','LANSDALE PA 19446','TBA123456789012'].forEach((s,i)=>ctx.fillText(s,65,110+i*130))
+ canvas.toBlob(b=>processPhoto(b,true),'image/png')
+}
+const sealed=()=>station.clients.some(c=>c.code===$('client').value&&c.sealed)
+function switchMode(){
+ const packages=sealed()
+ $('packages').hidden=!packages;$('products').hidden=packages
+ for(const input of $('packages').querySelectorAll('input'))input.required=packages
+ $('lines').replaceChildren()
+ if(!packages){
+  if(box.match.lines.length)box.match.lines.forEach(addLine);else addLine()
+ }
+ $('heading').textContent=$('client').value||'Verify the client'
+ $('cartons').value=$('bags').value='0'
+ totals()
+}
+$('client').onchange=switchMode
+
+
 run(init)
