@@ -26,7 +26,18 @@ const KNOWN_PATHS = [
   '/shopify-fulfillment-pennsylvania', '/fba-removal-processing', '/switch',
 ]
 
-if (path !== '/' && !KNOWN_PATHS.includes(path)) {
+if (path === '/receive' || path === '/receive/index.html') {
+  // A static host may rewrite this URL to the root page instead of the nested HTML.
+  document.title = 'Receive a box | Keystone'
+  document.body.textContent = 'Opening Keystone Receiving…'
+  Promise.all([import('../receive/index.html?raw'), import('./receive.css')]).then(async ([file]) => {
+    const page = new DOMParser().parseFromString(file.default, 'text/html')
+    document.body.replaceChildren(...Array.from(page.body.children))
+    await import('./receive.js')
+  }).catch(() => {
+    document.body.textContent = 'Could not load receiving. Reload this page before scanning.'
+  })
+} else if (path !== '/' && !KNOWN_PATHS.includes(path)) {
   // Dead or mistyped address: send the visitor to the real homepage, keeping any
   // ad parameters (?gclid=...) so attribution still works.
   window.location.replace('/' + window.location.search + window.location.hash)
