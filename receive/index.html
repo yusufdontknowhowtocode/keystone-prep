@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#102c3d"><title>Receive a box | Keystone</title>
+<link rel="stylesheet" href="/src/receive.css"><script type="module" src="/src/receive.js"></script></head>
+<body><header><div><svg width="26" height="29" viewBox="0 0 32 36" fill="#ffbb54" aria-hidden="true"><path d="M16 0 31 8 16 16 1 8ZM0 11 14.5 19V36L0 28ZM18 19 32 11V18L24 22V26L18 36Z"/></svg>Keystone <span>Receiving</span><button id="logout" hidden>Sign out</button></div></header>
+<main>
+<section id="login" hidden><small>WAREHOUSE ADMIN</small><h1>Sign in to receive</h1>
+<p>Use your Keystone admin account.</p>
+<form id="auth"><label>Email<input type="email" autocomplete="username" id="email" required></label>
+<label>Password<input type="password" autocomplete="current-password" id="password" required></label>
+<button class="primary">Sign in</button></form></section>
+<section id="scan" hidden><small>01 &nbsp; / &nbsp; NEW ARRIVAL</small><h1>Scan a box</h1>
+<p>Use the shipping label on one new box. Skip old cartons and product barcodes.</p>
+<div id="lens"><video playsinline muted hidden></video><div id="bars"></div></div>
+<button id="camera" class="primary">Use camera</button>
+<p id="guide" aria-live="polite">Center the long barcode or type the tracking number.</p>
+<form id="lookup"><label>Tracking number<input autocomplete="off" autocapitalize="characters" spellcheck="false" id="tracking" required placeholder="TBA, UPS, USPS or FedEx"></label>
+<button>Look up box</button></form>
+<p id="coverage"></p></section>
+<section id="review" hidden><small>02 &nbsp; / &nbsp; CHECK CONTENTS</small><h1 id="heading"></h1>
+<div class="panel"><strong id="number"></strong><p id="source"></p></div>
+<form id="receipt">
+<label>Client<select id="client" required></select></label>
+<label>Removal order<input id="order" maxlength="80" placeholder="From the slip, if shown"></label>
+<div class="pair"><label>Arrived<input id="arrival" type="date" required></label><label>Location<select id="location" required></select></label></div>
+<h2>Count each product</h2><p>Include damaged units in the actual count. Enter 0 for missing items.</p>
+<div id="lines"></div><button type="button" id="add">+ Add another product</button>
+<label class="check"><input type="checkbox" id="damage"> Packaging is damaged</label>
+<label>Notes <span>Required for damage</span><textarea id="note" maxlength="300" rows="2" placeholder="Damage, photo reference or discrepancy"></textarea></label>
+<div class="panel" id="total" aria-live="polite"></div>
+<label class="check"><input type="checkbox" id="verified" required>I checked the label, client and counts. This is a new box, not included in earlier inventory.</label>
+<button class="primary" id="save">Confirm and save</button>
+</form><button id="cancel">Back without saving</button></section>
+<section id="result" hidden><small id="tag"></small><h1 id="title"></h1><p id="details"></p><button class="primary" id="next"></button></section>
+<p role="status" id="message">Checking warehouse access…</p>
+</main></body></html>
