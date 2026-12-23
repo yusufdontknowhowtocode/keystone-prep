@@ -20,4 +20,16 @@ select{appearance:auto}button{font-weight:700;cursor:pointer;margin:12px 0}butto
 #summary{display:block;font-size:19px;margin-bottom:9px;color:#09594c}
 #number{font-size:16px}
 #lens{aspect-ratio:1.65}
-#manual[open]:has(video:not([hidden])) summary{display:none}
+
+
+#savedScans{margin-top:14px;border:1px solid #bfdbd2;border-radius:14px;padding:15px;background:white}
+#savedTitle{color:#0a5d52;font-weight:700;cursor:pointer}
+#savedRows button{white-space:pre-line;text-align:left;overflow-wrap:anywhere;font-size:15px;line-height:1.45}
+#guide{font-size:16px;font-weight:650;margin:10px 0 16px;white-space:pre-line;overflow-wrap:anywhere}
+#guide[data-tone="ok"]{color:#075c4b;background:#d8f5e7;padding:13px;border-radius:12px}
+#guide[data-tone="warn"]{color:#713c0a;background:#fff0d7;padding:13px;border-radius:12px}
+#guide:empty{display:none}
+#scan.running #camera{background:#153949}
+#scan.running #photoStatus,#scan.running #manual,#scan.running #sample{display:none}
+#scan.running #lens{margin-top:10px}
+#scan.running #guide{min-height:68px}

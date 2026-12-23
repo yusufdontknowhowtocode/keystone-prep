@@ -8,7 +8,7 @@ let epoch=0,stream,station,box,busy=false
 function stop(){
  scanning=false;epoch++
  stream?.getTracks().forEach(t=>t.stop());stream=null
- video.srcObject=null;video.hidden=true;$('bars').hidden=false;$('camera').textContent='Scan barcode or QR'
+ video.srcObject=null;video.hidden=true;$('bars').hidden=false;$('camera').textContent='Start auto-scan';$('lens').hidden=true;$('scan').classList.remove('running')
 }
 function view(id){
  stop()
@@ -39,7 +39,8 @@ async function run(fn){
 function scan(){
  if(localStorage.getItem(pending))return uncertain()
  clearPhoto();$('manual').open=false;box=null;$('lines').replaceChildren();$('tracking').value=''
- $('guide').textContent='On UPS SurePost labels, use the top 1Z barcode.'
+ feedback('')
+ $('savedScans').open=false
  view('scan')
 }
 function uncertain(){
@@ -60,9 +61,10 @@ async function recover(){
  $('result').append(b);b.className='leave'
 }
 function saved(r,id){
+ savedList=savedList.filter(x=>x.tracking!==r.tracking);renderScans()
  if(localStorage.getItem(pending)===id)localStorage.removeItem(pending)
  result('INVENTORY SAVED',r.held?'Saved on hold':'Box received',
-  r.client+' · '+r.tracking+'\n'+(r.cartons!=null?r.cartons+' cartons · '+r.bags+' poly bags at '+r.location+' · units unknown':r.units+' units at '+r.location+' · '+r.damaged+' damaged')+
+  r.client+' · '+r.tracking+'\n'+(r.cartons!=null?r.cartons+' cartons · '+r.bags+' poly bags · units unknown':r.units+' units · '+r.damaged+' damaged')+
   (r.held?'\nKeep this parcel separate for review.':''),'Scan next box',scan)
 }
 async function init(){
@@ -71,9 +73,9 @@ async function init(){
  $('logout').hidden=!session
  if(!session){view('login');return}
  try{station=await rpc({op:'start'})}catch(e){view('login');throw e}
- $('coverage').textContent=station.parcels+' tracking numbers with shipment details. Scanning alone does not change inventory.'
- $('location').replaceChildren(new Option('Choose…',''),...station.locations.map(x=>new Option(x,x)))
+ $('coverage').textContent=station.parcels+' tracking numbers with shipment details. Saved scans stay private until you verify counts.'
  if(localStorage.getItem(pending)){uncertain();return}
+ await refreshScans()
  warmScanner()
  scan()
 }
@@ -84,6 +86,72 @@ $('auth').onsubmit=e=>{e.preventDefault();run(async()=>{
  await init()
 })}
 $('logout').onclick=()=>run(async()=>{stop();await db.auth.signOut({scope:'local'});location.reload()})
+let savedList=[]
+function feedback(text,tone=''){
+ $('guide').textContent=text
+ $('guide').dataset.tone=tone
+}
+function describe(row){
+ const account=station.clients.find(c=>c.code===row.match.client)
+ const n=row.match.lines.reduce((sum,l)=>sum+Number(l.expected),0)
+ return (account?.name||row.match.client)+' · '+(n?n+' expected':'count pending')
+}
+function renderScans(){
+ $('savedTitle').textContent='Saved scans · '+savedList.length+' to verify'
+ $('savedRows').replaceChildren()
+ for(const row of savedList){
+  const b=document.createElement('button')
+  b.textContent=describe(row)+'\n'+row.arrival+' · '+row.tracking+'\nVerify quantities'
+  b.onclick=()=>{if(busy)return; stop();clearPhoto();run(async()=>{
+   if(localStorage.getItem(pending))return uncertain()
+   const r=await rpc({op:'lookup',tracking:row.tracking})
+   if(r.state!=='review'||r.version!==row.version){
+    await refreshScans()
+    return result('CHECK SHIPMENT',row.tracking,r.message||'Shipment details changed. Check the shipping label before receiving.','Back to scans',scan)
+   }
+   openReceipt(r,row.arrival)
+  })}
+  $('savedRows').append(b)
+ }
+}
+async function refreshScans(){
+ const list=await rpc({op:'scans'})
+ savedList=list.scans
+ renderScans()
+}
+$('savedScans').ontoggle=()=>{
+ if($('savedScans').open&&!busy){stop();run(refreshScans)}
+}
+async function autoSave(numbers,id){
+ if(localStorage.getItem(pending))return uncertain()
+ if(!numbers.length||numbers.length>5){feedback('Fit one shipping label in the frame.','warn');return}
+ feedback('Saving scan…')
+ let r
+ try{
+  r=await rpc({op:'scan',numbers,printed:suggestion?.code||''})
+ }catch{
+  if(id!==undefined&&id!==epoch)return
+  stop()
+  feedback('Save unconfirmed. Check Saved scans before continuing.','warn')
+  try{await refreshScans()}catch{message('Reconnect and reload to check saved scans.')}
+  return
+ }
+ if(id!==undefined&&id!==epoch){await refreshScans();return}
+ if(r.state==='scanned'){
+  station.today=r.arrival
+  savedList=[r,...savedList.filter(a=>a.tracking!==r.tracking)]
+  renderScans()
+  feedback('Saved · '+describe(r)+'\n'+r.tracking+' · Next box','ok')
+  try{navigator.vibrate?.(70)}catch{}
+ }else if(r.state==='repeat'){
+  feedback('Already scanned · '+r.tracking+'\nNo duplicate saved. Next box.','warn')
+ }else{
+  feedback('Not saved · '+(r.message||'Check the label.'),'warn')
+  if(id===undefined&&r.state==='unmatched'){
+   await inspect(numbers)
+  }
+ }
+}
 function explainBlock(tracking,r){
  box=null
  $('tracking').value=tracking
@@ -137,7 +205,7 @@ async function inspect(numbers){
  }
  $('photoStatus').scrollIntoView({block:'center'})
 }
-function openReceipt(r){
+function openReceipt(r,arrival){
  if(localStorage.getItem(pending))return uncertain()
  box=r
  const m=r.match
@@ -152,7 +220,7 @@ function openReceipt(r){
  $('number').textContent=carrier(r.tracking)+' · '+r.tracking
   $('source').textContent=(suggestion?'Label '+suggestion.basis+' suggests '+suggestion.code+'. Verify the address. ':'')+(m.lines.length?m.origin:(m.client?m.origin:'No shipment details. Check the label before saving on hold.'))
  $('order').value=m.order;$('order').readOnly=!!m.order
- $('arrival').value=$('arrival').max=station.today
+ $('arrival').max=station.today;$('arrival').value=arrival||savedList.find(s=>s.tracking===r.tracking)?.arrival||station.today
  switchMode()
  view('review')
 }
@@ -202,7 +270,7 @@ $('receipt').onsubmit=e=>{
   if(+lines[0].cartons + +lines[0].bags<1)return message('Enter the original package count.')
   if($('damage').checked&&!$('note').value.trim())return message('Describe the visible damage.')
  }else if(!lines.length||!lines.some(l=>+l.units>0)||lines.some(l=>!l.sku||+l.damaged>+l.units)||new Set(lines.map(l=>l.sku.toUpperCase())).size!==lines.length||($('note').required&&!$('note').value.trim()))return message('Check product names, counts and damage notes. Use one line per SKU. Set empty boxes aside.')
- const p={op:'confirm',id:crypto.randomUUID(),tracking:box.tracking,version:box.version,lines,verified:$('verified').checked,client:$('client').value,order:$('order').value.trim(),arrival:$('arrival').value,location:$('location').value,boxDamage:$('damage').checked,note:$('note').value.trim()}
+ const p={op:'confirm',id:crypto.randomUUID(),tracking:box.tracking,version:box.version,lines,verified:$('verified').checked,client:$('client').value,order:$('order').value.trim(),arrival:$('arrival').value,boxDamage:$('damage').checked,note:$('note').value.trim()}
  run(async()=>{
   if(localStorage.getItem(pending))return uncertain()
   localStorage.setItem(pending,p.id)
@@ -219,43 +287,52 @@ $('receipt').onsubmit=e=>{
 }
 let scanning=false
 $('camera').onclick=async()=>{
- if(scanning){stop();$('guide').textContent='Camera stopped.';return}
+ if(scanning){stop();feedback('Camera stopped.');return}
  if(busy)return
  clearPhoto()
- $('manual').open=true
+ $('manual').open=false;$('savedScans').open=false
  $('tracking').value=''
- $('guide').textContent='Fit the tracking barcode or QR code inside the frame. On SurePost, include the top 1Z code.'
+ $('message').textContent=''
+ feedback('Fit one barcode or QR code in the frame. Use the top 1Z barcode on SurePost labels.')
  const id=++epoch
  scanning=true
  $('camera').textContent='Stop camera'
+ $('scan').classList.add('running')
  try{
   const opened=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1440}}})
   if(id!==epoch){opened.getTracks().forEach(t=>t.stop());return}
-  stream=opened;video.srcObject=stream;video.hidden=false;$('bars').hidden=true
+  stream=opened;$('lens').hidden=false;video.srcObject=stream;video.hidden=false;$('bars').hidden=true
   await video.play()
   if(id!==epoch)return
   $('lens').scrollIntoView({block:'center'})
-  const recent=[],start=Date.now()
-  let phase=0
+  const recent=[]
+  let phase=0,lastKey='',empty=0,idle=Date.now(),lastSaved=''
   async function frame(){
    if(epoch!==id)return
    try{
-    const elapsed=Date.now()-start
-    if(elapsed>30000){stop();$('guide').textContent='No read. Use Scan whole label or enter the printed number.';return}
+
     const linear=video.videoWidth?captureLine(video,canvas,phase++):[]
     const multi=video.videoWidth?await readCodes(canvas):[]
     if(epoch!==id)return
     const codes=trackingChoices([...linear,...multi])
+    if(!codes.length){
+     if(++empty>=3){lastKey='';lastSaved='';recent.length=0}
+    }else empty=0
     recent.push(codes)
-    if(recent.length>5)recent.shift()
-    const confirmed=[...new Set(recent.flat())].filter(n=>recent.filter(row=>row.includes(n)).length>=2)
-    if(confirmed.length){
-     stop()
-     $('guide').textContent='Barcode read. Verify the tracking number.'
-     run(()=>inspect(confirmed))
-     return
+    if(recent.length>4)recent.shift()
+    const confirmed=codes.filter(n=>recent.filter(row=>row.includes(n)).length>=2).sort()
+    const key=confirmed.join('|')
+    if(key&&key!==lastKey&&!busy&&!confirmed.includes(lastSaved)&&confirmed.length===codes.length){
+     lastSaved=''
+     lastKey=key
+     recent.length=0
+     await run(()=>autoSave(confirmed,id))
+     if(id!==epoch)return
+     if($('guide').dataset.tone==='ok')lastSaved=savedList[0]?.tracking||''
+     idle=Date.now()
+    }else if(Date.now()-idle>7000&&!$('guide').dataset.tone){
+     feedback('Move closer and keep both ends of the barcode visible, or use Scan whole label.')
     }
-    if(elapsed>3500)$('guide').textContent='Move closer until the bars fill the width. Leave both ends visible, or tap Scan whole label.'
     setTimeout(frame,130)
    }catch{if(epoch!==id)return;stop();$('guide').textContent='Try Scan whole label or type the printed number.'}
   }
@@ -263,7 +340,7 @@ $('camera').onclick=async()=>{
  }catch{if(id===epoch){stop();$('guide').textContent='Allow camera access in Safari, choose a photo or type the number.'}}
 }
 $('tracking').onfocus=stop
-$('manual').ontoggle=()=>{if(!$('manual').open)stop()}
+$('manual').ontoggle=()=>{if($('manual').open){stop();feedback('')}}
 window.addEventListener('pagehide',stop)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
 let suggestion=null
@@ -274,7 +351,7 @@ function clearPhoto(){
 }
 async function processPhoto(photo,sample=false){
  if(!photo||busy)return
- stop();clearPhoto();$('tracking').value='';$('manual').open=false;$('message').textContent=''
+ stop();clearPhoto();feedback('');$('tracking').value='';$('manual').open=false;$('message').textContent=''
  await run(async()=>{
   statusText('Checking label…')
   let scan
@@ -296,7 +373,9 @@ async function processPhoto(photo,sample=false){
    statusText(prefix+'Scan just the barcode on this same label or type its tracking number below.')
    return
   }
-  await inspect(numbers)
+  statusText('')
+  await autoSave(numbers)
+  $('guide').scrollIntoView({block:'center'})
  })
 }
 for(const [button,input] of [['full','photo'],['choose','library']]){

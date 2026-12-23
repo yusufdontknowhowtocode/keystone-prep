@@ -10,27 +10,35 @@
 <form id="auth"><label>Email<input type="email" autocomplete="username" id="email" required></label>
 <label>Password<input type="password" autocomplete="current-password" id="password" required></label>
 <button class="primary">Sign in</button></form></section>
-<section id="scan" hidden><small>01 &nbsp; / &nbsp; NEW ARRIVAL</small><h1>Scan a box</h1>
-<p>Point the camera at the tracking code. For UPS SurePost, aim at the top 1Z barcode.</p>
+<section id="scan" hidden><small>RECEIVING</small><h1>Scan boxes</h1>
+<p>Matched labels save automatically. Keep scanning, then verify quantities when you’re ready.</p>
 <input id="photo" type="file" accept="image/*" capture="environment" hidden>
 <input id="library" type="file" accept="image/*" hidden>
-<button class="primary" id="camera">Scan barcode or QR</button>
+<button class="primary" id="camera">Start auto-scan</button>
+<div id="live">
+<div id="lens" hidden><video playsinline muted hidden></video><div id="bars"></div></div>
+<p id="guide" aria-live="polite"></p>
+</div>
 <div class="actions"><button id="full">Scan whole label</button><button id="choose">Choose photo</button></div>
 <div id="photoStatus" role="status">Photos stay on this device. Check the result before saving.</div>
 <div id="choices" hidden></div>
 <details id="manual"><summary>Type tracking or use a scanner</summary>
-<div id="lens"><video playsinline muted hidden></video><div id="bars"></div></div>
 
-<p id="guide" aria-live="polite">Center the long barcode or type the tracking number.</p>
+
+
 <form id="lookup"><label>Tracking number<input autocomplete="off" autocapitalize="characters" spellcheck="false" id="tracking" required placeholder="TBA, UPS, USPS or FedEx"></label>
 <button>Look up box</button></form>
+</details>
+<details id="savedScans"><summary id="savedTitle">Saved scans</summary>
+<p>These arrivals are private. Verify the quantities to add them to inventory.</p>
+<div id="savedRows"></div>
 </details><p id="coverage"></p><button id="sample">Test reader</button></section>
 <section id="review" hidden><small>02 &nbsp; / &nbsp; CHECK CONTENTS</small><h1 id="heading"></h1>
 <div class="panel"><strong id="summary"></strong><strong id="number"></strong><p id="source"></p></div>
 <form id="receipt">
 <label>Client<select id="client" required></select></label>
 <label>Removal order<input id="order" maxlength="80" placeholder="From the slip, if shown"></label>
-<div class="pair"><label>Arrived<input id="arrival" type="date" required></label><label>Location<select id="location" required></select></label></div>
+<label>Arrived<input id="arrival" type="date" required></label>
 <div id="packages" hidden>
 <h2>Keep original packages sealed</h2>
 <p class="warn">Open only a consolidated shipping box. Count the original cartons and poly bags inside. Do not count individual units.</p>
@@ -44,7 +52,7 @@
 <div class="panel" id="total" aria-live="polite"></div>
 <label class="check"><input type="checkbox" id="verified" required>I checked the label, client and counts. This is a new box, not included in earlier inventory.</label>
 <button class="primary" id="save">Confirm and save</button>
-</form><button id="cancel">Back without saving</button></section>
+</form><button id="cancel">Back to scanner</button></section>
 <section id="result" hidden><small id="tag"></small><h1 id="title"></h1><p id="details"></p><button class="primary" id="next"></button></section>
 <p role="status" id="message">Checking warehouse access…</p>
 </main></body></html>
