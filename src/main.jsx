@@ -26,7 +26,9 @@ const KNOWN_PATHS = [
   '/shopify-fulfillment-pennsylvania', '/fba-removal-processing', '/switch',
 ]
 
-if (path === '/receive' || path === '/receive/index.html') {
+if (document.getElementById('receipt') && document.getElementById('lookup')) {
+  // Vite shares this module with the standalone scanner. Its own entry starts it.
+} else if (path === '/receive' || path === '/receive/index.html') {
   // A static host may rewrite this URL to the root page instead of the nested HTML.
   document.title = 'Receive a box | Keystone'
   document.body.textContent = 'Opening Keystone Receiving…'
