@@ -33,3 +33,14 @@ select{appearance:auto}button{font-weight:700;cursor:pointer;margin:12px 0}butto
 #scan.running #photoStatus,#scan.running #manual,#scan.running #sample{display:none}
 #scan.running #lens{margin-top:10px}
 #scan.running #guide{min-height:68px}
+
+#scan.running #imports{display:none}
+#imports{margin-top:12px;background:white;border:1px solid #cbdcdd;padding:15px;border-radius:14px}
+#imports summary{font-weight:700;cursor:pointer;color:#0a5d52}
+#imports p{font-size:15px;line-height:1.5;margin:14px 0 0}
+#asnFile{overflow:hidden;padding:10px;background:#f4f6f5}
+#asnStatus{white-space:pre-line;overflow-wrap:anywhere;max-height:18rem;overflow:auto}
+#asnStatus:empty{display:none}
+#asnStatus[data-state="problem"]{color:#743a08}
+#asnStatus[data-state="ready"]{color:#075c4b}
+#asnApply{margin-bottom:0}

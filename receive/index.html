@@ -32,6 +32,18 @@
 <details id="savedScans"><summary id="savedTitle">Saved scans</summary>
 <p>These arrivals are private. Verify the quantities to add them to inventory.</p>
 <div id="savedRows"></div>
+</details>
+<details id="imports">
+<summary>Import shipment report</summary>
+<p>Load Amazon’s <strong>Removal Shipment Detail</strong> file before boxes arrive. Only include shipments addressed to Keystone. Importing does not receive stock.</p>
+<label>Client<select id="asnClient" autocomplete="off"></select></label>
+<label>Amazon report <span>TXT, TSV or CSV</span><input id="asnFile" type="file" accept=".txt,.tsv,.csv,text/plain,text/csv,text/tab-separated-values"></label>
+<button id="asnPreview">Preview shipments</button>
+<p id="asnStatus" role="status"></p>
+<div id="asnReview" hidden>
+<label class="check"><input type="checkbox" id="asnCheck" autocomplete="off">I checked the client and confirmed these removal orders are going to Keystone.</label>
+<button class="primary" id="asnApply">Import new tracking numbers</button>
+</div>
 </details><p id="coverage"></p><button id="sample">Test reader</button></section>
 <section id="review" hidden><small>02 &nbsp; / &nbsp; CHECK CONTENTS</small><h1 id="heading"></h1>
 <div class="panel"><strong id="summary"></strong><strong id="number"></strong><p id="source"></p></div>

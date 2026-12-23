@@ -73,7 +73,8 @@ async function init(){
  $('logout').hidden=!session
  if(!session){view('login');return}
  try{station=await rpc({op:'start'})}catch(e){view('login');throw e}
- $('coverage').textContent=station.parcels+' tracking numbers with shipment details. Saved scans stay private until you verify counts.'
+ setupImport()
+ showCoverage()
  if(localStorage.getItem(pending)){uncertain();return}
  await refreshScans()
  warmScanner()
@@ -290,7 +291,7 @@ $('camera').onclick=async()=>{
  if(scanning){stop();feedback('Camera stopped.');return}
  if(busy)return
  clearPhoto()
- $('manual').open=false;$('savedScans').open=false
+ $('manual').open=false;$('savedScans').open=false;$('imports').open=false
  $('tracking').value=''
  $('message').textContent=''
  feedback('Fit one barcode or QR code in the frame. Use the top 1Z barcode on SurePost labels.')
@@ -414,5 +415,105 @@ function switchMode(){
 }
 $('client').onchange=switchMode
 
+
+function parseReport(text){
+ const raw=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n')
+ const sep=raw.split('\n',1)[0].includes('\t')?'\t':','
+ let cell='',line=[],quoted=false,rows=[]
+ for(let i=0;i<=raw.length;i++){
+  const c=raw[i]??'\n'
+  if(c==='"'){
+   if(quoted&&raw[i+1]==='"'){cell+='"';i++}
+   else quoted=!quoted
+  }else if(!quoted&&(c===sep||c==='\n')){
+   line.push(cell.trim());cell=''
+   if(c==='\n'){if(line.some(Boolean))rows.push(line);line=[]}
+  }else cell+=c
+ }
+ if(quoted||rows.length<2||rows.length>5001)throw Error('Choose a complete report with 1–5,000 shipment rows.')
+ const header=rows.shift().map(h=>h.toLowerCase().replace(/[\s_]+/g,'-'))
+ const required=['order-id','tracking-number','sku','shipped-quantity']
+ if(required.some(h=>header.filter(k=>k===h).length!==1))throw Error('Use Removal Shipment Detail with order-id, tracking-number, sku and shipped-quantity.')
+ return rows.map((row,i)=>{
+  const get=k=>row[header.indexOf(k)]||''
+  const tracking=get('tracking-number').toUpperCase().replace(/[ -]/g,'')
+  const sku=get('sku'),qty=get('shipped-quantity'),order=get('order-id'),fnsku=get('fnsku')
+  if(row.length!==header.length||!/^(?:TBA\d{12}|1Z[A-Z0-9]{16}|\d{12}|\d{15}|\d{20}|\d{22}|\d{26})$/.test(tracking)||
+   !sku||sku.length>100||/[\x00-\x1f]/.test(sku)||!/^[1-9]\d{0,4}$/.test(qty)||!/^[A-Za-z0-9][A-Za-z0-9_.\/-]{0,79}$/.test(order)||!/^[a-zA-Z0-9._-]{0,40}$/.test(fnsku))
+    throw Error('Check row '+(i+2)+' in the original export. Keep tracking numbers as text and include only shipped parcels.')
+  return {tracking,sku,qty,order,fnsku}
+ })
+}
+
+let shipmentPreview
+function setShipmentStatus(text='',state=''){
+ $('asnStatus').dataset.state=state
+ $('asnStatus').textContent=text
+}
+function resetShipmentPreview(){
+ shipmentPreview=null
+ $('asnReview').hidden=true
+ $('asnCheck').checked=false
+ setShipmentStatus()
+}
+function setupImport(){
+ $('asnClient').replaceChildren(new Option('Choose a client…',''),...station.clients.filter(c=>['EASE-0001','NATU-0001'].includes(c.code)).map(c=>new Option(c.name+' · '+c.code,c.code)))
+ $('asnFile').value=''
+ resetShipmentPreview()
+}
+$('imports').ontoggle=()=>{if($('imports').open){stop();feedback('')}}
+$('asnClient').onchange=resetShipmentPreview
+$('asnFile').onchange=resetShipmentPreview
+async function reportRequest(payload){
+ const {data,error}=await db.rpc('ks_owner_asn',{payload}).abortSignal(AbortSignal.timeout(30000))
+ if(error||!data)throw Error('Check the client, order IDs and report format, then preview again.')
+ return data
+}
+function issueText(r){
+ return r.issues.length?'\n\nSkipped for review\n'+r.issues.map(x=>x.tracking+' · '+x.reason).join('\n'):''
+}
+$('asnPreview').onclick=()=>run(async()=>{
+ resetShipmentPreview()
+ const client=$('asnClient').value,file=$('asnFile').files[0]
+ if(!client||!file)return setShipmentStatus('Choose the client and the original report first.','problem')
+ if(file.size>4000000)return setShipmentStatus('Use a smaller report covering complete orders.','problem')
+ setShipmentStatus('Checking tracking numbers…')
+ try{
+  const rows=parseReport(await file.text())
+  const names=[...new Set(rows.map(r=>r.order))]
+  if(names.length>30)throw Error('Use a report with up to 30 complete orders.')
+  const r=await reportRequest({op:'preview',client,rows})
+  const total=new Set(rows.map(row=>row.tracking)).size
+  const text=client+' · '+total+' tracking numbers\n'+r.new+' new · '+r.same+' already loaded · '+r.issues.length+' to review\nOrders · '+names.join(', ')
+  setShipmentStatus(text+issueText(r),r.issues.length?'problem':'ready')
+  if(r.new){
+   shipmentPreview={client,rows,version:r.version}
+   $('asnApply').textContent='Import '+r.new+' new '+(r.new===1?'shipment':'shipments')
+   $('asnReview').hidden=false
+  }
+ }catch(e){setShipmentStatus(e.message,'problem')}
+})
+$('asnApply').onclick=()=>run(async()=>{
+ if(!shipmentPreview||!$('asnCheck').checked||shipmentPreview.client!==$('asnClient').value){
+  message('Confirm the client and destination before importing.')
+  return
+ }
+ const payload={op:'import',...shipmentPreview,verified:true}
+ resetShipmentPreview()
+ $('message').textContent=''
+ setShipmentStatus('Importing…')
+ try{
+  const r=await reportRequest(payload)
+  $('asnFile').value=''
+  setShipmentStatus(r.added+' new tracking numbers loaded. Ready to scan.\n'+r.same+' already loaded · '+r.issues.length+' skipped.'+issueText(r),'ready')
+  station.parcels+=r.added
+  showCoverage()
+ }catch{
+  setShipmentStatus('Import unconfirmed. Preview the same file again to see which labels are already loaded.','problem')
+ }
+})
+function showCoverage(){
+ $('coverage').textContent=station.parcels+' tracking numbers with shipment details. Saved scans stay private until you verify counts.'
+}
 
 run(init)
