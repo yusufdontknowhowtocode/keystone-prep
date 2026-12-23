@@ -12,7 +12,7 @@ function stop(){
 }
 function view(id){
  stop()
- for(const name of ['login','scan','review','result'])$(name).hidden=name!==id
+ for(const name of ['login','scan','review','result','security'])$(name).hidden=name!==id
  $('message').textContent=''
  window.scrollTo(0,0)
 }
@@ -72,13 +72,14 @@ async function init(){
  const session=(await db.auth.getSession()).data.session
  $('logout').hidden=!session
  if(!session){view('login');return}
- try{station=await rpc({op:'start'})}catch(e){view('login');throw e}
+ try{if(!await checkFactor())return;station=await rpc({op:'start'})}catch(e){view('login');throw e}
  setupImport()
  showCoverage()
  if(localStorage.getItem(pending)){uncertain();return}
  await refreshScans()
  warmScanner()
  scan()
+ if(location.hash==='#security')securitySettings()
 }
 $('auth').onsubmit=e=>{e.preventDefault();run(async()=>{
  const {error}=await db.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value})
@@ -515,5 +516,100 @@ $('asnApply').onclick=()=>run(async()=>{
 function showCoverage(){
  $('coverage').textContent=station.parcels+' tracking numbers with shipment details. Saved scans stay private until you verify counts.'
 }
+
+// Receiving only. Never render a setup secret outside an explicit owner setup.
+const security=document.createElement('section')
+security.id='security'
+security.hidden=true
+$('login').after(security)
+const securityButton=document.createElement('button')
+securityButton.textContent='Account security'
+$('scan').append(securityButton)
+let verifiedFactor=null
+function securityPanel(title,body){
+ view('security')
+ security.innerHTML='<small>WAREHOUSE ADMIN</small><h1></h1>'+body
+ security.querySelector('h1').textContent=title
+}
+function closeSecurity(){
+ security.replaceChildren()
+ if(location.hash==='#security')history.replaceState(null,'',location.pathname+location.search)
+ scan()
+}
+async function checkFactor(){
+ const {data,error}=await db.auth.mfa.getAuthenticatorAssuranceLevel()
+ if(error||!data)throw Error('Could not check your login. Sign in again.')
+ const {data:factors,error:failure}=await db.auth.mfa.listFactors()
+ if(failure||!factors)throw Error('Could not check your authenticator. Sign in again.')
+ verifiedFactor=factors.totp[0]||null
+ if(data.currentLevel==='aal2')return true
+ if(verifiedFactor){showCode(verifiedFactor.id);return false}
+ if(data.nextLevel==='aal2')throw Error('An authenticator app is required. Contact the account owner.')
+ return true
+}
+function showCode(id,qr){
+ securityPanel(qr?'Connect your authenticator':'Verify your sign-in',
+  (qr?'<p>Scan this QR with your authenticator app. Keep it private. Back up the app securely before switching phones.</p><img id="authQr" alt="Private authenticator setup" width="240" height="240">':'<p>Enter the current code for Keystone Receiving.</p>')+
+  '<form id="codeForm"><label>Six-digit code<input id="authCode" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label><button class="primary">Verify code</button></form>'+
+  (qr?'<button id="cancelFactor">Cancel setup</button>':''))
+ if(qr){
+  $('authQr').src=qr
+  $('cancelFactor').onclick=()=>run(async()=>{
+   security.replaceChildren()
+   try{await db.auth.mfa.unenroll({factorId:id})}finally{closeSecurity()}
+  })
+ }
+ $('codeForm').onsubmit=e=>{
+  e.preventDefault()
+  run(async()=>{
+   const code=$('authCode').value.trim()
+   $('authCode').value=''
+   if(!/^\d{6}$/.test(code))throw Error('Enter six digits.')
+   const {error}=await db.auth.mfa.challengeAndVerify({factorId:id,code})
+   if(error)throw Error('Verification failed. Try the next code, or sign in again.')
+   security.replaceChildren()
+   await init()
+   if(qr&&verifiedFactor)message('Authenticator verified. New receiving sign-ins require a code.')
+  })
+ }
+}
+function securitySettings(){
+ if(verifiedFactor){
+  securityPanel('Authenticator connected','<p>Receiving requires a code when you sign in. Changing this password also changes your Keystone admin login.</p><details><summary>Update admin password</summary><form id="rotatePass"><label>New password<input type="password" id="newPass" autocomplete="new-password" minlength="12" required></label><p>Use at least 12 characters, including a special character. Rotate within 365 days.</p><label>Repeat new password<input type="password" id="repeatPass" autocomplete="new-password" required></label><button class="primary">Change password</button></form></details><button id="securityBack">Back to scanner</button>')
+  $('rotatePass').onsubmit=e=>{
+   e.preventDefault()
+   run(async()=>{
+    const password=$('newPass').value,again=$('repeatPass').value
+    $('newPass').value=$('repeatPass').value=''
+    if(password!==again||password.length<12||!/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/.test(password))throw Error('Match both passwords and use 12 or more characters including a special character.')
+    const {error}=await db.auth.updateUser({password})
+    if(error)throw Error('Could not update your password. Sign in again and use a new strong password.')
+    closeSecurity()
+    message('Keystone admin password updated. Store it in your password manager.')
+   })
+  }
+ }else{
+  securityPanel('Protect your sign-in','<p>Set up an authenticator app using a second device. After verification, new receiving sessions will require a code. Other sessions may need to sign in again.</p><form id="factorSetup"><label>Current admin password<input type="password" id="currentPass" autocomplete="current-password" required></label><button class="primary">Set up authenticator</button></form><button id="securityBack">Back to scanner</button>')
+  $('factorSetup').onsubmit=e=>{
+   e.preventDefault()
+   run(async()=>{
+    const password=$('currentPass').value
+    $('currentPass').value=''
+    const {data:{user},error}=await db.auth.getUser()
+    if(error||!user?.email)throw Error('Sign in again.')
+    const fresh=await db.auth.signInWithPassword({email:user.email,password})
+    if(fresh.error||fresh.data.user?.id!==user.id)throw Error('Check your password and try again.')
+    await rpc({op:'start'})
+    if(!await checkFactor())return
+    if(verifiedFactor)return securitySettings()
+    const {data,error:failed}=await db.auth.mfa.enroll({factorType:'totp',issuer:'Keystone Receiving',friendlyName:'Receiving '+Date.now()})
+    if(failed||!data?.totp?.qr_code)throw Error('Authenticator setup is unavailable. Check your Supabase MFA settings.')
+    showCode(data.id,data.totp.qr_code)
+   })
+  }
+ }
+ $('securityBack').onclick=()=>{if(!busy)closeSecurity()}
+}
+securityButton.onclick=()=>{if(!busy)securitySettings()}
 
 run(init)
