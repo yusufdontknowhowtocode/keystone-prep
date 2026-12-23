@@ -25,6 +25,7 @@ function result(tag,title,details,action,fn){
 }
 async function rpc(payload){
  const {data,error}=await db.rpc('ks_owner_box',{payload}).abortSignal(AbortSignal.timeout(18000))
+ if(error?.code==='KP365')throw Object.assign(Error('Admin password expired. Open Account security to update it.'),{code:'KP365'})
  if(error||!data)throw Error(error?.code==='42501'?'Owner access required. Sign in with your Keystone admin account.':'Connection or validation failed. Check your session and the box details.')
  return data
 }
@@ -72,7 +73,14 @@ async function init(){
  const session=(await db.auth.getSession()).data.session
  $('logout').hidden=!session
  if(!session){view('login');return}
- try{if(!await checkFactor())return;station=await rpc({op:'start'})}catch(e){view('login');throw e}
+ try{if(!await checkFactor())return;station=await rpc({op:'start'})}catch(e){
+  if(e.code==='KP365'&&verifiedFactor){
+   securitySettings(true)
+   return
+  }
+  view('login')
+  throw e
+ }
  setupImport()
  showCoverage()
  if(localStorage.getItem(pending)){uncertain();return}
@@ -573,9 +581,15 @@ function showCode(id,qr){
   })
  }
 }
-function securitySettings(){
+function securitySettings(expired=false){
  if(verifiedFactor){
   securityPanel('Authenticator connected','<p>Receiving requires a code when you sign in. Changing this password also changes your Keystone admin login.</p><details><summary>Update admin password</summary><form id="rotatePass"><label>New password<input type="password" id="newPass" autocomplete="new-password" minlength="12" required></label><p>Use at least 12 characters, including a special character. Rotate within 365 days.</p><label>Repeat new password<input type="password" id="repeatPass" autocomplete="new-password" required></label><button class="primary">Change password</button></form></details><button id="securityBack">Back to scanner</button>')
+  if(expired){
+   security.querySelector('h1').textContent='Update your admin password'
+   security.querySelector('p').textContent='Your password reached its 365-day limit. Choose a new one to continue receiving.'
+   security.querySelector('details').open=true
+   $('securityBack').hidden=true
+  }
   $('rotatePass').onsubmit=e=>{
    e.preventDefault()
    run(async()=>{
@@ -584,6 +598,7 @@ function securitySettings(){
     if(password!==again||password.length<12||!/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/.test(password))throw Error('Match both passwords and use 12 or more characters including a special character.')
     const {error}=await db.auth.updateUser({password})
     if(error)throw Error('Could not update your password. Sign in again and use a new strong password.')
+    if(expired){location.replace(location.pathname);return}
     closeSecurity()
     message('Keystone admin password updated. Store it in your password manager.')
    })
